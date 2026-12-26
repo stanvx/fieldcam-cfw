@@ -76,7 +76,9 @@ The tests write `build/field-dex.png` from all 120 packed pictures. The bottom r
 | Errors | A numbered error names the failed step, and `EXPLORER/LOG.TXT` holds the photo and picture steps of the last session. PHOTO ERROR: 1 card, 2 create file, 3 name, 4 encoder. SAVE ERROR: 1 open, 2 start of file, 3 size, 4 end of file, 5 name. FILE ERROR: 1 open, 2 decode, 3 list. |
 | Recovery | Without the card, or with ARCADE.BIN missing, the three new tiles return to Games. The camera and the five original games still work. |
 
-The app requests an 8-bit baseline JPEG at 640×480 by default. **2×** requests 1280×960. Enlarging the saved file adds no sensor detail. Legacy 4MP and 5MP selections fall back to native. The app checks the encoded dimensions and end marker before recording a find. The board routines, physical timing, audio, preview and actual files still require camera tests.
+The app requests an 8-bit baseline JPEG at **2×** (1280×960) by default. **1×** saves at the native 640×480. Enlarging the saved file adds no sensor detail. Legacy 4MP and 5MP selections fall back to native. The app checks the encoded dimensions and end marker before recording a find.
+
+While the app's finder is open, it uses gentler sharpening on the GC0310 if the expected factory value is present. It restores that value on exit. Studio → Tools → Photo Test still compares the factory setting with gentler sharpening and shorter exposure limits. The board routines, physical timing, audio, preview and actual files still require camera tests.
 
 Reattach the card and pass fresh sample paths to decode them. The Studio video check uses ffprobe and Pillow. It decodes every JPEG and reports the exact 504-byte empty sectors used in these AVI recordings separately. Verify audio independently.
 

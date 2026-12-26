@@ -365,6 +365,7 @@ def run(jpeg):
     assert "EXPLORER/QUESTS.BIN" not in opened
     assert frames[0] == (BUILD / "first-week.nv21").read_bytes()
     assert int.from_bytes(files[STATE][508:], "little") == sum(files[STATE][:508])
+    assert trials == [(0x43, {600})] and sensor == stock_sensor, trials
     assert files[PHOTO] == doubled and len(files[STATE]) == 512 and files[STATE][506] == 1
     print(f"PASS  Field Dex: {cpu.steps:,} instructions, first screen matches the C tests")
     log = files[LOG].decode("ascii").splitlines()

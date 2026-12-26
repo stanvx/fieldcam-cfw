@@ -1119,13 +1119,22 @@ static void draw(void)
     a->drawing=false;
 }
 
+/* The factory sharpening draws dark outlines round edges. The photo test measured 30% less halo at the soft value.
+   A lens flip reloads the factory table, so the status poll applies this again. */
+enum { EDGE=0x95, EDGE_STOCK=0x65, EDGE_SOFT=0x43 };
+static void soft_edge(bool on)
+{
+    if (xyx_sensor_id()==SENSOR_GC0310 && xyx_sensor_read(EDGE)==(on?EDGE_STOCK:EDGE_SOFT))
+        xyx_sensor_write(EDGE,on?EDGE_SOFT:EDGE_STOCK);
+}
+
 static void end_test(void);
 static void leave(void)
 {
     if (a->movie) { xyx_movie_stop(); a->movie=false; }
     if (a->recording) { xyx_finish(); a->recording=false; }
     end_test();
-    if (live(a->screen)) xyx_preview(false);
+    if (live(a->screen)) { soft_edge(false); xyx_preview(false); }
     if (a->dirty && !save()) toast("SD ERROR");
     a->timer=(fc_selfie_timer_t){0};
     a->pending=a->peek=a->ready=false;
@@ -1158,6 +1167,7 @@ static void enter(unsigned screen)
         }
         fc_shake_init(&a->shake);
         xyx_preview(true);
+        soft_edge(true);
         a->last_frame=a->now;
     } else if (screen==DEX) {
         unsigned week=current_week();
@@ -1199,7 +1209,7 @@ static void lab_success(void)
    auto-exposure level. Stock allows five 0x78-line steps, one step per mains flicker. */
 typedef struct { uint16_t reg; uint8_t stock, value; } tweak_t;
 #define CAP(hi,lo) {0x127,2,hi},{0x128,0x58,lo},{0x129,2,hi},{0x12a,0x58,lo},{0x12b,2,hi},{0x12c,0x58,lo},{0x12d,2,hi},{0x12e,0x58,lo}
-static const tweak_t tweaks[]={{0x95,0x65,0x43},CAP(1,0x68),CAP(0,0xf0)};
+static const tweak_t tweaks[]={{EDGE,EDGE_STOCK,EDGE_SOFT},CAP(1,0x68),CAP(0,0xf0)};
 enum { SOFT=1, THREE_STEPS=0xff<<1, TWO_STEPS=0xff<<9 };
 enum { TWEAKS=sizeof tweaks/sizeof *tweaks, TRIAL_SETTLE_MS=1500 }; /* Auto exposure needs time to follow. */
 static const unsigned trials[]={0,SOFT,0,SOFT,THREE_STEPS,TWO_STEPS,THREE_STEPS|SOFT,0};
@@ -1247,6 +1257,7 @@ static void begin_test(void)
     if (a->hw.sd!=4) { toast("NO SD"); return; }
     a->testing=true;
     a->trial=0;
+    soft_edge(false);
     a->sensor_ok=stock_sensor();
     next_trial(0,a->sensor_ok);
 }
@@ -1641,6 +1652,7 @@ static void step(unsigned key,uint32_t now)
         if (st.sd!=a->hw.sd || st.battery!=a->hw.battery || st.usb!=a->hw.usb)
             a->drawing=true;
         a->hw=st;
+        if (live(a->screen) && !a->testing && !a->recording) soft_edge(true);
         unsigned week=a->screen==DEX && !a->browsing?current_week():a->week;
         if (week!=a->week) {
             make_week(week);

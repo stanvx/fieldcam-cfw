@@ -72,11 +72,11 @@ xyx_frame_t *xyx_acquire(void)
     return &frame;
 }
 void xyx_present(xyx_frame_t *f) { assert(acquired && f==&frame); acquired=false; }
-void xyx_flip(void) { hw.lens^=1; }
 void xyx_click(unsigned profile) { sound=profile; }
 static uint8_t sensor[512], sensor_id=SENSOR_GC0310;
 static unsigned sensor_writes, shots;
 static int shot[16][2];
+void xyx_flip(void) { hw.lens^=1; if (sensor[0x95]) sensor[0x95]=0x65; } /* Reloads the factory table */
 static void stock_registers(void)
 {
     sensor[0x95]=0x65;
@@ -286,20 +286,22 @@ static void start_photo_test(void)
 static void test_photo_test(void)
 {
     static const int want[][2]={{0x65,600},{0x43,600},{0x65,600},{0x43,600},{0x65,360},{0x65,240},{0x43,360},{0x65,600}};
-    uint8_t before[512];
+    uint8_t before[512], normal[512];
     stock_registers(); memcpy(before,sensor,sizeof before);
+    memcpy(normal,before,sizeof normal); normal[0x95]=0x43;
     fieldcam_state_t saved;
     start_photo_test(); saved=a->st;
     wait_ms(TRIAL_SETTLE_MS-100); assert(!shots); snapshot("test.nv21");
     for (int i=0;i<20;i++) wait_ms(TRIAL_SETTLE_MS);
     assert(!a->testing && shots==8 && !memcmp(shot,want,sizeof want) && !strcmp(a->toast?a->toast:"TEST DONE","TEST DONE"));
-    assert(width==1280 && !memcmp(before,sensor,sizeof before));
+    assert(width==1280 && !memcmp(normal,sensor,sizeof normal));
     assert(!memcmp(&saved,&a->st,sizeof saved)); /* Test shots earn nothing. */
     assert(strstr(a->log,"SENSOR 163 101 2 88 2 88 "));
 
     start_photo_test(); wait_ms(TRIAL_SETTLE_MS); wait_ms(100);
     assert(sensor[0x95]==0x43); ok(); assert(a->testing);
-    back(); assert(!a->testing && a->screen==SHOOT && !memcmp(before,sensor,sizeof before));
+    back(); assert(!a->testing && a->screen==SHOOT);
+    wait_ms(500); assert(!memcmp(normal,sensor,sizeof normal));
     start_photo_test(); wait_ms(TRIAL_SETTLE_MS); leave(); xyx_preview(true);
     assert(!a->testing && !memcmp(before,sensor,sizeof before));
 
@@ -313,6 +315,22 @@ static void test_photo_test(void)
     stock_registers();
     back(); leave();
     puts("PASS  Photo test shoots each setting, restores stock and never writes to an unknown sensor");
+}
+static void test_soft_edge(void)
+{
+    stock_registers();
+    open_tile(SHOOT); assert(sensor[0x95]==0x43);
+    shots=0; snap(); assert(shots==1 && shot[0][0]==0x43 && shot[0][1]==600);
+    press(XYX_EV_LEFT); assert(sensor[0x95]==0x65); /* Lens flip */
+    snap(); assert(shots==2 && shot[1][0]==0x43);
+    press(XYX_EV_LEFT); wait_ms(500); assert(sensor[0x95]==0x43);
+    leave(); xyx_preview(true); assert(sensor[0x95]==0x65);
+
+    sensor_writes=0; sensor_id=0xb3; open_tile(SHOOT); wait_ms(500);
+    sensor_id=SENSOR_GC0310; sensor[0x95]=1; open_tile(SHOOT); wait_ms(500);
+    assert(!sensor_writes);
+    stock_registers(); leave(); xyx_preview(true);
+    puts("PASS  App photos use the softer edge after a lens flip, and leaving restores the factory value");
 }
 static void test_dex(void)
 {
@@ -584,7 +602,7 @@ int main(int argc,char **argv)
     FILE *f=fopen("EXPLORER/QUESTS.BIN","rb");
     assert(f && fread(&copy,1,sizeof copy,f)==sizeof copy && !memcmp(&copy,&quests,sizeof copy));
     assert(fgetc(f)==EOF && !fclose(f));
-    test_launch(); test_shoot(); test_photo_test(); test_dex(); test_week(); test_full_collection(); test_media(); test_parent(); test_lab();
+    test_launch(); test_shoot(); test_photo_test(); test_soft_edge(); test_dex(); test_week(); test_full_collection(); test_media(); test_parent(); test_lab();
     leave();
     for (int i=0;i<10;i++) assert(!files[i]);
     printf("PASS  No open files, %u simulated saves, %zu bytes app state\n",serial,sizeof app);
