@@ -50,8 +50,12 @@ static void test_owner_name_and_config_txt(void) {
     assert(st.photo_frame == FC_FRAME_BOTANICAL);
     assert(st.film_roll_limit == 18);
 
+    /* Unterminated 16-byte owner_name must fail validation and never OOB-read on format */
+    memset(st.owner_name, 'A', sizeof(st.owner_name));
+    fc_state_seal(&st);
+    assert(!fc_state_validate(&st));
     fc_state_format_boot_title(&st, title, sizeof(title));
-    assert(strcmp(title, "SAM'S CAM") == 0);
+    assert(title[0] == 'A');
 }
 
 static void test_field_dex_collection_and_gatekeeper(void) {

@@ -55,6 +55,9 @@ bool fc_state_validate(const fieldcam_state_t *st) {
     if (st->active_target_idx >= FC_PACK_TARGETS) {
         return false;
     }
+    if (memchr(st->owner_name, '\0', sizeof(st->owner_name)) == NULL) {
+        return false;
+    }
     return st->checksum == fc_state_compute_checksum(st);
 }
 
@@ -146,7 +149,7 @@ void fc_state_format_boot_title(const fieldcam_state_t *st, char *out, size_t ou
         return;
     }
     size_t pos = 0;
-    for (size_t i = 0; st->owner_name[i] != '\0' && pos + 1 < out_len; ++i) {
+    for (size_t i = 0; i < sizeof(st->owner_name) && st->owner_name[i] != '\0' && pos + 1 < out_len; ++i) {
         out[pos++] = st->owner_name[i];
     }
     const char *suffix = "'S CAM";

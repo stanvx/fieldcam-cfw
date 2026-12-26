@@ -50,11 +50,16 @@ def _srgb_to_linear(c: int) -> float:
     return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
 
 
+def _cbrt(x: float) -> float:
+    """Python 3.9+ cube root (math.cbrt requires Python 3.11+)."""
+    return math.copysign(abs(x) ** (1.0 / 3.0), x)
+
+
 def rgb_to_oklab(r: int, g: int, b: int) -> tuple[float, float, float]:
     lr, lg, lb = _srgb_to_linear(r), _srgb_to_linear(g), _srgb_to_linear(b)
-    l = math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb)
-    m = math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb)
-    s = math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb)
+    l = _cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb)
+    m = _cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb)
+    s = _cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb)
     return (
         0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
         1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
@@ -62,8 +67,11 @@ def rgb_to_oklab(r: int, g: int, b: int) -> tuple[float, float, float]:
     )
 
 
+# Exclude index 0x8C (140) so opaque card pixels never collide with the board's 0x8C chroma key.
 _CUBE_OKLAB: list[tuple[int, float, float, float]] = [
-    (40 + i, *rgb_to_oklab(*FULL_PALETTE[40 + i])) for i in range(216)
+    (40 + i, *rgb_to_oklab(*FULL_PALETTE[40 + i]))
+    for i in range(216)
+    if (40 + i) != 0x8C
 ]
 _RGB_CACHE: dict[tuple[int, int, int], int] = {}
 

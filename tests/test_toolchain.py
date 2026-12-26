@@ -73,27 +73,21 @@ class TestFirmwareAnalyzerAndPatcher(unittest.TestCase):
                 [patch_manifest.PatchOp("bad-tail", 0x1E0000, b"\xFF", b"\x00")],
             )
 
-        # Blocks touching DestBin.bin SD updater routine (0x016000..0x018500)
-        with self.assertRaises(patch_manifest.PatchSafetyError):
-            patch_manifest.apply_patches(
-                stock,
-                [patch_manifest.PatchOp("bad-updater", 0x0174F0, b"\xFF", b"\x00")],
-            )
+        # Blocks touching app code, DestBin.bin updater, and 60-entry resource table by default
+        for bad_off in (0x000200, 0x015FFC, 0x0174F0, 0x05E068, 0x070A00):
+            with self.assertRaises(patch_manifest.PatchSafetyError):
+                patch_manifest.apply_patches(
+                    stock,
+                    [patch_manifest.PatchOp(f"bad-0x{bad_off:x}", bad_off, stock[bad_off : bad_off + 1], b"\x00")],
+                )
 
-        # Blocks touching 60-entry resource table (0x070A00..0x070BE0)
-        with self.assertRaises(patch_manifest.PatchSafetyError):
-            patch_manifest.apply_patches(
-                stock,
-                [patch_manifest.PatchOp("bad-table", 0x070A00, b"\xFF", b"\x00")],
-            )
-
-        # Blocks >1 change unless allow_multi=True
+        # Blocks >1 change unless allow_multi=True (use safe resource region >= 0x070BE0)
         with self.assertRaises(patch_manifest.PatchSafetyError):
             patch_manifest.apply_patches(
                 stock,
                 [
-                    patch_manifest.PatchOp("p1", 0x10000, b"\xFF", b"\x01"),
-                    patch_manifest.PatchOp("p2", 0x10004, b"\xFF", b"\x02"),
+                    patch_manifest.PatchOp("p1", 0x080000, b"\xFF", b"\x01"),
+                    patch_manifest.PatchOp("p2", 0x080004, b"\xFF", b"\x02"),
                 ],
             )
 
@@ -101,22 +95,22 @@ class TestFirmwareAnalyzerAndPatcher(unittest.TestCase):
         with self.assertRaises(patch_manifest.PatchSafetyError):
             patch_manifest.apply_patches(
                 stock,
-                [patch_manifest.PatchOp("overflow", 0x10000, b"\xFF", b"ABCD", slot_size=3)],
+                [patch_manifest.PatchOp("overflow", 0x080000, b"\xFF", b"ABCD", slot_size=3)],
             )
 
         # Blocks empty expected_old
         with self.assertRaises(patch_manifest.PatchSafetyError):
             patch_manifest.apply_patches(
                 stock,
-                [patch_manifest.PatchOp("no-expected", 0x10000, b"", b"AB")],
+                [patch_manifest.PatchOp("no-expected", 0x080000, b"", b"AB")],
             )
 
         # Zero-pads undersized SFAT replacement cleanly
         patched = patch_manifest.apply_patches(
             stock,
-            [patch_manifest.PatchOp("ok-asset", 0x10000, b"\xFF\xFF\xFF\xFF", b"AB", slot_size=4)],
+            [patch_manifest.PatchOp("ok-asset", 0x080000, b"\xFF\xFF\xFF\xFF", b"AB", slot_size=4)],
         )
-        self.assertEqual(bytes(patched[0x10000:0x10004]), b"AB\x00\x00")
+        self.assertEqual(bytes(patched[0x080000:0x080004]), b"AB\x00\x00")
 
 
 class TestBuildOutputs(unittest.TestCase):

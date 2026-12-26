@@ -23,7 +23,8 @@ from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import patch_manifest  # noqa: E402
 
-EXPECTED_STOCK_SHA256 = "ad24cc906863fdd7ce79facb436bfda5106a6a1d7f8859330825d2bcf926953a"
+# Immutable firmware prefix [0x000000, 0x1E0000) SHA-256 (excludes mutable internal photo store)
+EXPECTED_PREFIX_SHA256 = "02e35fc3071656a312ec185d4827e8113a3fd8bb984ce8ed9aadfe1cfe2a5385"
 
 # Map logical slot name -> (resource_table_index, kind, width, height)
 SLOT_SPECS = {
@@ -248,9 +249,14 @@ def main(argv: list[str] | None = None) -> int:
         raise RuntimeError("Refusing to overwrite stock firmware backup!")
 
     stock = require_file(args.stock).read_bytes()
-    actual_sha = patch_manifest.image_sha256(stock)
-    if actual_sha != EXPECTED_STOCK_SHA256:
-        raise RuntimeError(f"Stock dump SHA-256 mismatch: {actual_sha} != {EXPECTED_STOCK_SHA256}")
+    if len(stock) != 0x400000:
+        raise RuntimeError(f"Expected 4,194,304-byte dump, got {len(stock)} bytes")
+    actual_prefix_sha = patch_manifest.image_sha256(stock[:0x1E0000])
+    if actual_prefix_sha != EXPECTED_PREFIX_SHA256:
+        raise RuntimeError(
+            f"Firmware prefix [0, 0x1E0000) SHA-256 mismatch: "
+            f"{actual_prefix_sha} != {EXPECTED_PREFIX_SHA256}. Wrong board or revision?"
+        )
 
     table_slots = patch_manifest.parse_xyx4m_resource_table(stock)
     selected = list(SLOT_SPECS.keys()) if (args.all or not args.slot) else args.slot
@@ -319,6 +325,8 @@ def main(argv: list[str] | None = None) -> int:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(bytes(out))
     print(f"\nVerified Tier 1 DestBin.bin -> {args.out} ({len(out):,} B, sha256={patch_manifest.image_sha256(out)[:16]}...)")
+    print("PRIVACY WARNING: This 4 MiB image includes your camera's internal photo store (0x1E0000+).")
+    print("Keep DestBin.bin private and NEVER upload or share it. Charge battery fully before flashing.")
     return 0
 
 

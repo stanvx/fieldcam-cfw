@@ -2,7 +2,7 @@
 
 An open, modular custom firmware platform, studio artwork & Oklab asset pipeline, printable Field Journal exporter, and interactive 320×240 simulator for **AX329x / HX3302B** kids' cameras (`XYX-4M / 0310+0310 / 3030-8`, HiMont KC02, X9S, and compatible 4 MiB SPI NOR `OR1K-LE` boards).
 
-Built around **tactile craft, zero gimmicks, and brick-safe engineering**: calm acoustic feedback, unmistakable studio enamel iconography, a Pokémon Snap–style **Field Dex** collection model, a 64-pixel YUV **Color Lab**, and strict binary safety fences that never touch the bootloader or SD updater.
+Built around **tactile craft, zero gimmicks, and safety-gated engineering**: calm acoustic feedback, unmistakable studio enamel iconography, a Pokémon Snap–style **Field Dex** collection model, a 64-pixel YUV **Color Lab**, and strict binary safety fences.
 
 <p align="center">
   <img src="docs/design/mocks/01_main_menu.png" width="320" alt="FieldCam 6-Mode Enamel Main Menu" />
@@ -20,7 +20,7 @@ FieldCam CFW separates **what runs on physical hardware today** from **verified 
 | Layer | Status | What It Does |
 | --- | --- | --- |
 | **USB Backup & Recon** (`tools/device/`) | **Hardware-verified on `XYX-4M`** | Read-only USB probe (`1908:3283`) + zero-soldering two-pass 4 MiB SPI dump (`Video050Loader` + SHA-256-pinned `ThunderSE.elf`, verified identical reads on Zbit `ZB25VQ32`) |
-| **Tier 1: Complete Studio Theme (`DestBin.bin`)** | **Flashed & verified on `XYX-4M`** | 100% asset-only swap (0 code/header/table bytes changed, impossible to break SD recovery): studio Boot Splash, 6-icon pixel-aligned Enamel Main Menu, glowing NV21 gold focus ring (zero old-theme flashing), USB Connected, Low Battery, Settings, Music, Play/Tetris backdrops, 5 transparent-center 640×480 Photo Frames, and warm 16 kHz acoustic shutter WAV |
+| **Tier 1: Complete Studio Theme (`DestBin.bin`)** | **Flashed & verified on `XYX-4M`** | Asset-only resource swap (0 code/header/table bytes changed in the image): studio Boot Splash, 6-icon pixel-aligned Enamel Main Menu, glowing NV21 gold focus ring, USB Connected, Low Battery, Settings, Music, Play/Tetris backdrops, 5 transparent-center 640×480 Photo Frames, and warm 16 kHz acoustic shutter WAV. *(Requires Pillow; see brick & privacy notice below.)* |
 | **Field Journal Exporter** (`tools/journal/`) | **Working today on stock & CFW SD cards** | 100% read-only offline Python stdlib exporter generating a print-ready A4/Letter scrapbook & fridge sticker sheet from `/PHOTO/` or `/QUESTS/` + `STATE.BIN` |
 | **Interactive 320×240 Studio** (`build/studio.html`) | **Working today in any browser** | Test-drive the 6-mode menu, Field Dex, 6 Photo Styles, 5 transparent 30× Frames, missing-SD-card omission, Parent Settings, and live `/EXPLORER/CONFIG.TXT` generation |
 | **Native C99 Engines** (`firmware/`) | **Host-verified (`-std=c99 -pedantic-errors`)** | Allocation-free C99 modules for 512-byte `FCW3` `STATE.BIN` (256-entry Field Dex, customizable owner name, `NATIVE_VGA`/`CLEAN_2X`/`5MP`, 6 Styles, 6 Frames), 44× dirty-rect HUD, 64-pixel zero-copy NV21 YUV Color-Sensing Engine (512 B dual Daylight/Indoor BT.601 LUTs), 3s Parent Gatekeeper, Zero-Delete Album, 3-2-1 Selfie Timer, 10s Music Dimmer, 3-min Sleep, and Stop-Motion |
@@ -41,10 +41,12 @@ python3 tools/fieldcam.py journal --sd "/Volumes/NO NAME" --out build/journal.ht
 # 4. Analyze your own 4 MiB stock dump (locates SFAT, updater, and GC0310 I2C tables)
 python3 tools/fieldcam.py analyze firmware/dumps/xyx4m_stock_original.bin
 
-# 5. Build a safety-verified Tier 1 DestBin.bin (full bundle or single slot)
+# 5. Build a safety-verified Tier 1 DestBin.bin (requires Pillow: pip install Pillow)
 python3 tools/fieldcam.py build-tier1 --all
 python3 tools/fieldcam.py build-tier1 --slot main_menu
 ```
+
+> **Brick & Privacy Notice:** `DestBin.bin` overwrites the full 4 MiB SPI flash from `0x000000` (including the bootloader) — an interrupted flash or dead battery can brick the camera, requiring a CH341A SPI programmer + your verified stock backup to recover. Your built `DestBin.bin` also contains your camera's internal photo store (`0x1E0000+`): **keep it private and never share or upload it.**
 
 ## Key 2026 Engineering Highlights
 

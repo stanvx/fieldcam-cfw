@@ -18,16 +18,11 @@ from typing import Iterable
 import struct
 
 DEFAULT_PROTECTED_RANGES = (
-    (0x000000, 0x000200, "512-byte boot header"),
-    (0x016000, 0x018500, "DestBin.bin SD updater routine"),
-    (0x070A00, 0x070BE0, "60-entry resource table"),
+    (0x000000, 0x070BE0, "boot header, app code, DestBin.bin updater, and 60-entry resource table"),
     (0x1E0000, 0x400000, "XYX internal card-free photo store"),
 )
 
-XYX4M_ASSET_ONLY_PROTECTED_RANGES = (
-    (0x000000, 0x070BE0, "boot header, app code, DestBin.bin updater, and resource table"),
-    (0x1E0000, 0x400000, "XYX internal card-free photo store"),
-)
+XYX4M_ASSET_ONLY_PROTECTED_RANGES = DEFAULT_PROTECTED_RANGES
 
 
 class PatchSafetyError(Exception):
@@ -125,6 +120,11 @@ def apply_patches(
         out[op.offset : end] = payload
 
     if recalc_header_checksum:
+        for p_start, p_end, label in protected_ranges:
+            if p_start <= 0x0C < p_end:
+                raise PatchSafetyError(
+                    f"Refusing header checksum rewrite while '{label}' is protected."
+                )
         fix_boot_header_checksum(out)
 
     return out

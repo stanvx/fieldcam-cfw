@@ -164,6 +164,8 @@ bool fc_hud_render(
     }
 
     if (hud->dirty_mask & FC_DIRTY_PEEK_CARD) {
+        /* Clear union Peek bounds first so photo <-> compact transitions leave zero stale pixels */
+        px += fill_rect(osd_buf, 96, 62, 128, 116, PAL_TRANSPARENT);
         if (hud->peek_visible) {
             if (hud->active_target_has_photo) {
                 px += fill_rect(osd_buf, 108, 62, 104, 116, PAL_INK);
@@ -173,8 +175,6 @@ bool fc_hud_render(
                 px += fill_rect(osd_buf, 96, 94, 128, 52, PAL_INK);
                 px += fill_rect(osd_buf, 98, 96, 124, 48, PAL_WHITE);
             }
-        } else {
-            px += fill_rect(osd_buf, 96, 62, 128, 116, PAL_TRANSPARENT);
         }
     }
 

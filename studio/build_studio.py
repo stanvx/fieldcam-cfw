@@ -642,11 +642,11 @@ requestAnimationFrame(render);
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate FieldCam CFW Studio HTML simulator")
-    parser.add_argument("--quests", type=Path, required=True)
-    parser.add_argument("--menu-dir", type=Path, required=False, default=Path("assets/menu"))
-    parser.add_argument("--cards-dir", type=Path, required=False, default=Path("assets/cards"))
-    parser.add_argument("--frames-dir", type=Path, required=False, default=Path("assets/frames"))
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--quests", type=Path, default=Path("build/QUESTS.TXT"))
+    parser.add_argument("--menu-dir", type=Path, default=Path("assets/menu"))
+    parser.add_argument("--cards-dir", type=Path, default=Path("assets/cards"))
+    parser.add_argument("--frames-dir", type=Path, default=Path("assets/frames"))
+    parser.add_argument("--out", type=Path, default=Path("build/studio.html"))
     args = parser.parse_args(argv)
 
     card_images, card_aliases = load_card_images(args.cards_dir)

@@ -21,9 +21,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 COMMANDS = {
     "probe":       REPO_ROOT / "tools" / "device" / "probe.py",
     "analyze":     REPO_ROOT / "tools" / "fw" / "analyze.py",
-    "pack-cards":  REPO_ROOT / "tools" / "assets" / "card_pack.py",
-    "journal":     REPO_ROOT / "tools" / "journal" / "export_journal.py",
-    "studio":      REPO_ROOT / "studio" / "build_studio.py",
+    "pack-cards":     REPO_ROOT / "tools" / "assets" / "card_pack.py",
+    "journal":        REPO_ROOT / "tools" / "journal" / "export_journal.py",
+    "sync-favorites": REPO_ROOT / "tools" / "journal" / "sync_favorites.py",
+    "studio":         REPO_ROOT / "studio" / "build_studio.py",
     "build-tier1": REPO_ROOT / "tools" / "fw" / "build_xyx4m_tier1.py",
 }
 
