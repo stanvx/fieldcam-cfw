@@ -255,7 +255,7 @@ def run(jpeg):
         fds[3] = (PHOTO, BytesIO())
         return 3
 
-    sensor, page, steps, trials = factory_registers(), 0, [], []
+    sensor, page, trials = factory_registers(), 0, []
     stock_sensor = dict(sensor)
 
     def i2c_write(c):
@@ -278,12 +278,7 @@ def run(jpeg):
         if size == (640, 480):
             fds[c.r[3]][1].write(jpeg)
             return 0
-        # Ask the factory's own lookup (0x35078) which encoder step this photo would use.
-        lookup = CPU(mem, {})
-        lookup.r[1] = RAM0+0x1e8000
-        lookup.call(RAM0+0x35078, [3, 1])
-        steps.append(mem.r(RAM0+0x5d5a8+mem.r(RAM0+0x73f0b, 1), 1))
-        trials.append((sensor[0, 0x95], sensor[0, 0x82]))
+        trials.append((sensor[0, 0x95], {sensor[1, r] << 8 | sensor[1, r+1] for r in range(0x27, 0x2f, 2)}))
         fds[c.r[3]][1].write(doubled)
         return 0
 
@@ -383,13 +378,12 @@ def run(jpeg):
         print(f"PASS  {name} opens, runs live and returns to Games")
     assert first[1] != first[2]
     right, up = 34, 29
-    steps.clear()
     trials.clear()
-    assert play(2, tick, right, up, up, ok, *[tick]*40, back) == 7
-    assert steps == [3, 3, 3, 3, 1, 2, 3], steps
-    assert trials == [(0x65, 0x14), (0x43, 0x14), (0x65, 0x0a), (0x43, 0x0a)] + [(0x65, 0x14)]*3, trials
-    assert sensor == stock_sensor and page == 0 and mem.r(RAM0+0x5d5b2, 1) == 3
-    print("PASS  Photo test: factory I2C and quality code see each setting, then the factory values again")
+    assert play(2, tick, right, up, up, ok, *[tick]*90, back) == 7
+    want = [(0x65, 600), (0x43, 600)]*2 + [(0x65, 360), (0x65, 240), (0x43, 360), (0x65, 600)]
+    assert trials == [(edge, {cap}) for edge, cap in want], trials
+    assert sensor == stock_sensor and page == 0
+    print("PASS  Photo test: factory I2C code sends each setting, then the factory values again")
     for reason, last in (("Power hold", 38), ("Three idle minutes", "idle")):
         assert play(0, tick, last) == 1
         print(f"PASS  {reason} still powers off from inside an app")

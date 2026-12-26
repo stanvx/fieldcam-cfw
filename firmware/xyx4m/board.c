@@ -119,12 +119,10 @@ void xyx_sensor_write(unsigned reg, unsigned value)
     sensor_put(0xfe,0);
 }
 
-/* 0x35078 maps a photo's quality through the 11 steps at 0x5d5a8. xyx_photo always lands on the last. */
-void xyx_jpeg_step(unsigned step) { RAM(uint8_t,0x5d5b2) = (uint8_t)(step & 15); }
-
 void xyx_flip(void) { CALL(0x42558); }
 void xyx_click(unsigned style) { if (style != 1) SET(0x05cb8,style == 0 ? 43 : 44); }
 
+/* The encoder takes a 4-bit quality step. Step 3 is the best table: steps 1 and 2 gave the same one on the camera. */
 /* Mirror 02007370, passing dimensions to the encoder instead of reading option 26.
    The stock wrapper discards the success flag before it returns. */
 bool xyx_photo(const fc_xyx_svc_t *s, unsigned w, unsigned h, char path[20])

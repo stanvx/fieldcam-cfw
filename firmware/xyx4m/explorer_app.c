@@ -1194,31 +1194,27 @@ static void lab_success(void)
     lab_target();
 }
 
-/* Photo test: one scene, one change at a time. Stock is shot first and last to show how much two equal shots differ.
-   Sensor values other than stock come from Qualcomm's GC0310 driver. */
+/* Photo test: one scene, one change at a time, with stock repeated to show how much equal shots differ.
+   Qualcomm's GC0310 driver supplies the edge value. Registers 0x127-0x12e cap the exposure, in lines, at each
+   auto-exposure level. Stock allows five 0x78-line steps, one step per mains flicker. */
 typedef struct { uint16_t reg; uint8_t stock, value; } tweak_t;
-static const tweak_t tweaks[]={
-    {0x95,0x65,0x43}, /* edge strength */
-    {0x82,0x14,0x0a}, /* noise reduction */
-    {0x8f,0xaa,0xff},{0x92,0x03,0x18},{0x93,0x03,0x10},{0x96,0xf0,0x82} /* rest of the edge block */
-};
-enum { TWEAKS=sizeof tweaks/sizeof *tweaks, TRIAL_SETTLE_MS=700 };
-static const struct { uint8_t mask, jpeg; } trials[]={
-    {0,JPEG_STOCK},{1,JPEG_STOCK},{2,JPEG_STOCK},{63,JPEG_STOCK},{0,1},{0,2},{0,JPEG_STOCK}
-};
+#define CAP(hi,lo) {0x127,2,hi},{0x128,0x58,lo},{0x129,2,hi},{0x12a,0x58,lo},{0x12b,2,hi},{0x12c,0x58,lo},{0x12d,2,hi},{0x12e,0x58,lo}
+static const tweak_t tweaks[]={{0x95,0x65,0x43},CAP(1,0x68),CAP(0,0xf0)};
+enum { SOFT=1, THREE_STEPS=0xff<<1, TWO_STEPS=0xff<<9 };
+enum { TWEAKS=sizeof tweaks/sizeof *tweaks, TRIAL_SETTLE_MS=1500 }; /* Auto exposure needs time to follow. */
+static const unsigned trials[]={0,SOFT,0,SOFT,THREE_STEPS,TWO_STEPS,THREE_STEPS|SOFT,0};
 enum { TRIALS=sizeof trials/sizeof *trials };
 
 static void tune(unsigned mask)
 {
-    for (unsigned i=0;i<TWEAKS;i++)
-        xyx_sensor_write(tweaks[i].reg,mask>>i&1?tweaks[i].value:tweaks[i].stock);
+    for (unsigned i=0;i<TWEAKS;i++) xyx_sensor_write(tweaks[i].reg,tweaks[i].stock);
+    for (unsigned i=0;i<TWEAKS;i++) if (mask>>i&1) xyx_sensor_write(tweaks[i].reg,tweaks[i].value);
 }
 
 static void end_test(void)
 {
     if (!a->testing) return;
-    if (trials[a->trial].mask) tune(0);
-    xyx_jpeg_step(JPEG_STOCK);
+    if (trials[a->trial]) tune(0);
     a->testing=false;
     store_log();
 }
@@ -1226,10 +1222,10 @@ static void end_test(void)
 /* Skips sensor trials unless this is the sensor the values are for and it still holds the stock ones. */
 static void next_trial(unsigned index,bool sensor)
 {
-    while (index<TRIALS && trials[index].mask && !sensor) index++;
+    while (index<TRIALS && trials[index] && !sensor) index++;
     unsigned before=a->trial;
     if (index==TRIALS) { end_test(); toast("TEST DONE"); return; }
-    if (trials[before].mask || trials[index].mask) tune(trials[index].mask);
+    if (trials[before] || trials[index]) tune(trials[index]);
     a->trial=index;
     a->trial_at=a->now;
 }
@@ -1259,11 +1255,10 @@ static void trial_shot(void)
 {
     char path[20]={0};
     unsigned index=a->trial;
-    xyx_jpeg_step(trials[index].jpeg);
+    int lines=xyx_sensor_read(0x03)<<8|xyx_sensor_read(0x04); /* Exposure in use */
     bool ok=xyx_photo(io,1280,960,path);
-    xyx_jpeg_step(JPEG_STOCK);
     unsigned fault=!ok?9:media_path(path,false)?jpeg_check(path,1280,960):5;
-    int v[]={(int)index,trials[index].mask,trials[index].jpeg,xyx_sensor_read(tweaks[0].reg),(int)fault,(int)xyx_diag.size};
+    int v[]={(int)index,(int)trials[index],lines,xyx_sensor_read(tweaks[0].reg),(int)fault,(int)xyx_diag.size};
     note(ok?path:"TRIAL",v,6);
     if (!ok) { end_test(); toast(failure("PHOTO ERROR",(unsigned)xyx_diag.step)); return; }
     next_trial(index+1,a->sensor_ok);

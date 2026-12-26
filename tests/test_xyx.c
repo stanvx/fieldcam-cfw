@@ -74,23 +74,23 @@ xyx_frame_t *xyx_acquire(void)
 void xyx_present(xyx_frame_t *f) { assert(acquired && f==&frame); acquired=false; }
 void xyx_flip(void) { hw.lens^=1; }
 void xyx_click(unsigned profile) { sound=profile; }
-static uint8_t sensor[256], sensor_id=SENSOR_GC0310, jpeg_step=JPEG_STOCK;
+static uint8_t sensor[512], sensor_id=SENSOR_GC0310;
 static unsigned sensor_writes, shots;
-static uint8_t shot[16][3];
+static int shot[16][2];
 static void stock_registers(void)
 {
-    static const uint8_t table[][2]={{0x82,0x14},{0x8f,0xaa},{0x92,3},{0x93,3},{0x95,0x65},{0x96,0xf0}};
-    for (unsigned i=0;i<sizeof table/2;i++) sensor[table[i][0]]=table[i][1];
+    sensor[0x95]=0x65;
+    for (unsigned reg=0x127;reg<0x12f;reg+=2) { sensor[reg]=2; sensor[reg+1]=0x58; }
 }
 int xyx_sensor_id(void) { return sensor_id; }
-int xyx_sensor_read(unsigned reg) { assert(!acquired && reg<256); return sensor[reg]; }
-void xyx_sensor_write(unsigned reg,unsigned value) { assert(!acquired && reg<256); sensor[reg]=(uint8_t)value; sensor_writes++; }
-void xyx_jpeg_step(unsigned step) { assert(step<16); jpeg_step=(uint8_t)step; }
+int xyx_sensor_read(unsigned reg) { assert(!acquired && reg<512); return sensor[reg]; }
+void xyx_sensor_write(unsigned reg,unsigned value) { assert(!acquired && reg<512); sensor[reg]=(uint8_t)value; sensor_writes++; }
 bool xyx_photo(const fc_xyx_svc_t *s,unsigned w,unsigned h,char path[20])
 {
     assert(!acquired && s==io && preview);
     width=w;
-    shot[shots%16][0]=sensor[0x95]; shot[shots%16][1]=sensor[0x82]; shot[shots++%16][2]=jpeg_step;
+    for (unsigned reg=0x129;reg<0x12f;reg++) assert(sensor[reg]==sensor[reg-2]);
+    shot[shots%16][0]=sensor[0x95]; shot[shots++%16][1]=sensor[0x127]<<8|sensor[0x128];
     assert((w==640 && h==480) || (w==1280 && h==960));
     snprintf(path,20,"PHOTO/PHO%05u.JPG",++serial%100000);
     FILE *out=fopen(path,"wb");
@@ -285,18 +285,17 @@ static void start_photo_test(void)
 }
 static void test_photo_test(void)
 {
-    static const uint8_t want[][3]={{0x65,0x14,3},{0x43,0x14,3},{0x65,0x0a,3},{0x43,0x0a,3},
-                                    {0x65,0x14,1},{0x65,0x14,2},{0x65,0x14,3}};
-    uint8_t before[256];
+    static const int want[][2]={{0x65,600},{0x43,600},{0x65,600},{0x43,600},{0x65,360},{0x65,240},{0x43,360},{0x65,600}};
+    uint8_t before[512];
     stock_registers(); memcpy(before,sensor,sizeof before);
     fieldcam_state_t saved;
     start_photo_test(); saved=a->st;
     wait_ms(TRIAL_SETTLE_MS-100); assert(!shots); snapshot("test.nv21");
     for (int i=0;i<20;i++) wait_ms(TRIAL_SETTLE_MS);
-    assert(!a->testing && shots==7 && !memcmp(shot,want,sizeof want) && !strcmp(a->toast?a->toast:"TEST DONE","TEST DONE"));
-    assert(width==1280 && !memcmp(before,sensor,sizeof before) && jpeg_step==JPEG_STOCK);
+    assert(!a->testing && shots==8 && !memcmp(shot,want,sizeof want) && !strcmp(a->toast?a->toast:"TEST DONE","TEST DONE"));
+    assert(width==1280 && !memcmp(before,sensor,sizeof before));
     assert(!memcmp(&saved,&a->st,sizeof saved)); /* Test shots earn nothing. */
-    assert(strstr(a->log,"SENSOR 163 101 20 170 3 3 240\n"));
+    assert(strstr(a->log,"SENSOR 163 101 2 88 2 88 "));
 
     start_photo_test(); wait_ms(TRIAL_SETTLE_MS); wait_ms(100);
     assert(sensor[0x95]==0x43); ok(); assert(a->testing);
@@ -309,7 +308,7 @@ static void test_photo_test(void)
         if (other) { sensor_id=SENSOR_GC0310; sensor[0x95]=1; } else sensor_id=0xb3;
         start_photo_test();
         for (int i=0;i<20;i++) wait_ms(TRIAL_SETTLE_MS);
-        assert(!a->testing && shots==4 && !sensor_writes && jpeg_step==JPEG_STOCK);
+        assert(!a->testing && shots==3 && !sensor_writes);
     }
     stock_registers();
     back(); leave();
