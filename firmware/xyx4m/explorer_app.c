@@ -1038,7 +1038,7 @@ static bool decode_photo(int fd)
 {
     io->dcache_wb(y,XYX_FB_TOTAL_SIZE);
     bool ok=xyx_decode(fd,y);
-    io->dcache_inval(y,XYX_FB_TOTAL_SIZE);
+    io->dcache_wb(y,XYX_FB_TOTAL_SIZE);
     note_board("PICTURE",a->item);
     int seen[]={y[0],y[120*320+160],y[239*320+319],uv[0],uv[60*320+160]};
     note("PIXELS",seen,5);
@@ -1265,8 +1265,8 @@ static void finder(void)
     a->last_frame=a->now;
     a->ready=true;
     y=f->y; uv=f->vu;
-    io->dcache_inval(y,XYX_FB_Y_SIZE);
-    io->dcache_inval(uv,XYX_FB_UV_SIZE);
+    io->dcache_wb(y,XYX_FB_Y_SIZE);
+    io->dcache_wb(uv,XYX_FB_UV_SIZE);
     fc_luma_view_t view={y,XYX_FB_Y_SIZE,320,320,240,1,0};
     fc_shake_update(&a->shake,&view);
     bool snap=a->pending && fc_sharp_gate_feed(&a->sharp,&view,a->now)==FC_GATE_COMMIT_CURRENT;

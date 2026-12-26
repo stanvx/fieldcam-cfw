@@ -85,6 +85,7 @@ void xyx_preview(bool enable)
         CALL(0x3f42c);
         CALL(0x39458);
         SET(0x03adc,1);
+        SET(0x03e98,7); /* Preview uses mode 0. Every stock still screen needs 7. */
     }
 }
 

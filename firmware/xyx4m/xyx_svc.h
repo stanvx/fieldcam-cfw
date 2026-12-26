@@ -62,8 +62,8 @@ typedef struct {
     void    *(*malloc_aligned)(uint32_t size, uint32_t align);
     void     (*free_mem)(void *ptr);
     void    *(*memcpy_fn)(void *dst, const void *src, uint32_t len);
-    void     (*dcache_wb)(void *addr, uint32_t len);
-    void     (*dcache_inval)(void *addr, uint32_t len);
+    void     (*dcache_wb)(void *addr, uint32_t len);    /* 02022f20: stock uses it on both sides of a hardware write */
+    void     (*dcache_inval)(void *addr, uint32_t len); /* 02022ea4: write-back only, despite the name. Unused */
     void     (*icache_reset)(void);
 
     /* FAT filesystem (SD card) */

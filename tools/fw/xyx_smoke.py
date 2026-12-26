@@ -191,8 +191,11 @@ def run(jpeg):
         mem.ram[pos:pos+len(data)] = data
         return len(data)
 
+    effect, decoded = None, False
+
     def invalidate(c):
         # Model a legacy host losing CPU-copied bytes after its last complete sector.
+        assert not decoded, "stock follows a JPEG decode with 0x22f20, not 0x22ea4"
         addr, n = c.r[3:5]
         if addr == RAM0+0xb0000 and n % 512:
             end = addr-RAM0+n
@@ -202,7 +205,17 @@ def run(jpeg):
         name, handle = fds.pop(c.r[3])
         files[name] = handle.getvalue()
 
+    def display_mode(c):
+        nonlocal effect
+        effect = c.r[3]
+
+    def flush(c):
+        nonlocal decoded
+        decoded = False
+
     def snapshot(c):
+        # Every stock still screen (Gallery, Games, each built-in game) runs in display mode 7.
+        assert effect == 7, f"still screen shown in live display mode {effect}"
         frames.append(bytes(mem.ram[FB-RAM0:FB-RAM0+115200]))
 
     def viewfinder(c):
@@ -225,6 +238,8 @@ def run(jpeg):
         return 0
 
     def decode(c):
+        nonlocal decoded
+        decoded = True
         # Hardware JPEG decode job struct (board.c: xyx_decode): y_ptr at +4, vu_ptr at +8, fd at +16
         job = c.r[3]
         y_ptr = mem.r(job+4, 4)
@@ -242,7 +257,7 @@ def run(jpeg):
         0x402f8, 0x394dc, 0x42224, 0x03f4c, 0x03e98, 0x2f8f4, 0x40908, 0x3f42c,
         0x39458, 0x33cb4, 0x33dcc, 0x403c8, 0x0bcb0, 0x0172c, 0x31fa0, 0x3268c, 0x05cb8)}
     services = {
-        0x22ea4: invalidate, 0x343dc: allocate,
+        0x22ea4: invalidate, 0x22f20: flush, 0x03e98: display_mode, 0x343dc: allocate,
         0x542dc: fopen, 0x5441c: transfer, 0x54494: transfer, 0x543a4: close,
         0x54808: lambda c: len(fds[c.r[3]][1].getvalue()),
         0x5450c: lambda c: fds[c.r[3]][1].seek(c.r[4], c.r[5]),
@@ -276,8 +291,9 @@ def run(jpeg):
 
     def play(slot, *keys):
         """OK on a tile, then the stock game mode's enter routine."""
-        nonlocal events, heap
+        nonlocal events, heap, effect
         assert choose(slot) == loader
+        effect = 7  # The Games menu's enter routine (0x191d4) sets it on every path.
         events, heap = iter(keys), RAM0+0xb0000
         opened.clear()
         frames.clear()
