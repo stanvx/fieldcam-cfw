@@ -304,6 +304,9 @@ typedef struct {
     char fav[FAV_CAP+1];
     char log[2048], failure[16];
     unsigned log_len, log_saved;
+    bool testing, sensor_ok;
+    unsigned trial;
+    uint32_t trial_at;
     /* The card driver moves whole sectors straight to the caller's address without fixing alignment.
        Only this block touches the card. */
     uint8_t scratch[4096] __attribute__((aligned(64)));
@@ -482,7 +485,7 @@ static void load(void)
             }
         }
     }
-    if (a->st.photo_res > FC_RES_CLEAN_2X) a->st.photo_res = FC_RES_NATIVE_VGA;
+    if (a->st.photo_res > FC_RES_CLEAN_2X) a->st.photo_res = FC_RES_CLEAN_2X;
     if (a->st.camera_mode != FC_MODE_FILM_ROLL) a->st.camera_mode = FC_MODE_POINT_AND_SHOOT;
     if (a->st.film_roll_limit<6 || a->st.film_roll_limit>99) a->st.film_roll_limit = 24;
     fc_state_seal(&a->st);
@@ -1021,7 +1024,8 @@ static void tools(void)
     row(1,a->tool,"FRAME",frames[a->st.photo_frame]);
     row(2,a->tool,"SELFIE",a->selfie?"3 SEC":"OFF");
     row(3,a->tool,"MOTION",a->stop?"ON":"OFF");
-    row(4,a->tool,"PARENTS","");
+    row(4,a->tool,"PHOTO TEST","");
+    row(5,a->tool,"PARENTS","");
     footer(a->tool<2?"PREVIEW ONLY":"OK SELECT   BACK SHOOT");
 }
 
@@ -1115,10 +1119,12 @@ static void draw(void)
     a->drawing=false;
 }
 
+static void end_test(void);
 static void leave(void)
 {
     if (a->movie) { xyx_movie_stop(); a->movie=false; }
     if (a->recording) { xyx_finish(); a->recording=false; }
+    end_test();
     if (live(a->screen)) xyx_preview(false);
     if (a->dirty && !save()) toast("SD ERROR");
     a->timer=(fc_selfie_timer_t){0};
@@ -1186,6 +1192,81 @@ static void lab_success(void)
         toast(a->lab?(a->stage?"PAINT!":"DONE!"):"YUM!");
     }
     lab_target();
+}
+
+/* Photo test: one scene, one change at a time. Stock is shot first and last to show how much two equal shots differ.
+   Sensor values other than stock come from Qualcomm's GC0310 driver. */
+typedef struct { uint16_t reg; uint8_t stock, value; } tweak_t;
+static const tweak_t tweaks[]={
+    {0x95,0x65,0x43}, /* edge strength */
+    {0x82,0x14,0x0a}, /* noise reduction */
+    {0x8f,0xaa,0xff},{0x92,0x03,0x18},{0x93,0x03,0x10},{0x96,0xf0,0x82} /* rest of the edge block */
+};
+enum { TWEAKS=sizeof tweaks/sizeof *tweaks, TRIAL_SETTLE_MS=700 };
+static const struct { uint8_t mask, jpeg; } trials[]={
+    {0,JPEG_STOCK},{1,JPEG_STOCK},{2,JPEG_STOCK},{63,JPEG_STOCK},{0,1},{0,2},{0,JPEG_STOCK}
+};
+enum { TRIALS=sizeof trials/sizeof *trials };
+
+static void tune(unsigned mask)
+{
+    for (unsigned i=0;i<TWEAKS;i++)
+        xyx_sensor_write(tweaks[i].reg,mask>>i&1?tweaks[i].value:tweaks[i].stock);
+}
+
+static void end_test(void)
+{
+    if (!a->testing) return;
+    if (trials[a->trial].mask) tune(0);
+    xyx_jpeg_step(JPEG_STOCK);
+    a->testing=false;
+    store_log();
+}
+
+/* Skips sensor trials unless this is the sensor the values are for and it still holds the stock ones. */
+static void next_trial(unsigned index,bool sensor)
+{
+    while (index<TRIALS && trials[index].mask && !sensor) index++;
+    unsigned before=a->trial;
+    if (index==TRIALS) { end_test(); toast("TEST DONE"); return; }
+    if (trials[before].mask || trials[index].mask) tune(trials[index].mask);
+    a->trial=index;
+    a->trial_at=a->now;
+}
+
+static bool stock_sensor(void)
+{
+    int seen[TWEAKS+1]={xyx_sensor_id()};
+    bool ok=seen[0]==SENSOR_GC0310;
+    for (unsigned i=0;i<TWEAKS;i++) {
+        seen[i+1]=xyx_sensor_read(tweaks[i].reg);
+        ok=ok && seen[i+1]==tweaks[i].stock;
+    }
+    note("SENSOR",seen,TWEAKS+1);
+    return ok;
+}
+
+static void begin_test(void)
+{
+    if (a->hw.sd!=4) { toast("NO SD"); return; }
+    a->testing=true;
+    a->trial=0;
+    a->sensor_ok=stock_sensor();
+    next_trial(0,a->sensor_ok);
+}
+
+static void trial_shot(void)
+{
+    char path[20]={0};
+    unsigned index=a->trial;
+    xyx_jpeg_step(trials[index].jpeg);
+    bool ok=xyx_photo(io,1280,960,path);
+    xyx_jpeg_step(JPEG_STOCK);
+    unsigned fault=!ok?9:media_path(path,false)?jpeg_check(path,1280,960):5;
+    int v[]={(int)index,trials[index].mask,trials[index].jpeg,xyx_sensor_read(tweaks[0].reg),(int)fault,(int)xyx_diag.size};
+    note(ok?path:"TRIAL",v,6);
+    if (!ok) { end_test(); toast(failure("PHOTO ERROR",(unsigned)xyx_diag.step)); return; }
+    next_trial(index+1,a->sensor_ok);
 }
 
 static void capture(void)
@@ -1294,7 +1375,13 @@ static void finder(void)
         }
         if (a->screen==SHOOT && !a->hunt) { apply_live_style(y,uv,a->st.creative_look); border(); }
         if (a->hunt) hunt_hud();
-        else camera_hud();
+        else if (a->testing) {
+            header("PHOTO TEST");
+            number(184,10,a->trial+1,COL_GOLD);
+            label(196,10,"/",COL_MUTED);
+            number(208,10,TRIALS,COL_CREAM);
+            footer("HOLD STILL   BACK STOP");
+        } else camera_hud();
         if (a->timer.seconds_left) {
             box(128,78,64,80,COL_DARK);
             nv21_draw_num(y,uv,136,88,a->timer.seconds_left,COL_GOLD,9);
@@ -1307,6 +1394,9 @@ static void finder(void)
     if (snap) {
         capture();
         if (io->now_ms) a->last_frame=io->now_ms();
+    } else if (a->testing && a->now-a->trial_at>=TRIAL_SETTLE_MS) {
+        trial_shot();
+        if (io->now_ms) a->last_frame=a->trial_at=io->now_ms();
     }
 }
 
@@ -1391,7 +1481,7 @@ static void settings_input(unsigned key)
 
 static void tools_input(unsigned key)
 {
-    if (key==XYX_EV_UP || key==XYX_EV_DOWN) { a->tool=cycle(a->tool,5,key==XYX_EV_UP); return; }
+    if (key==XYX_EV_UP || key==XYX_EV_DOWN) { a->tool=cycle(a->tool,6,key==XYX_EV_UP); return; }
     bool prev=key==XYX_EV_LEFT;
     switch (a->tool) {
     case 0: a->st.creative_look=cycle(a->st.creative_look,FC_LOOK_COUNT,prev); a->dirty=true; break;
@@ -1405,6 +1495,12 @@ static void tools_input(unsigned key)
         a->motion=(fc_stopmotion_t){0,true};
         break;
     case 4:
+        if (key!=XYX_EV_OK) return;
+        a->selfie=a->stop=false;
+        enter(SHOOT);
+        begin_test();
+        return;
+    case 5:
         if (key==XYX_EV_OK) enter(SETTINGS);
         return;
     }
@@ -1465,6 +1561,7 @@ static void input(unsigned key)
     if (key==XYX_EV_BACK) {
         if (a->pending || a->timer.seconds_left) { a->pending=false; a->timer=(fc_selfie_timer_t){0}; return; }
         if (a->recording) { end_clip(); return; }
+        if (a->testing) { end_test(); toast("TEST STOPPED"); return; }
         if (a->screen==DEX && a->week && !weekly()) {
             a->pack=quests.count;
             a->focus=0;
@@ -1475,7 +1572,7 @@ static void input(unsigned key)
         else enter(a->entry);
         return;
     }
-    if (a->pending || a->timer.seconds_left) return;
+    if (a->pending || a->timer.seconds_left || a->testing) return;
     switch (a->screen) {
     case DEX: select_grid(key); break;
     case VIDEO:

@@ -61,7 +61,7 @@ class DeviceUITest(unittest.TestCase):
             (sd / "missing-eoi.jpg").write_bytes(jpeg[:-2] + b"xx" + tail)
             (sd / "boundary.jpg").write_bytes(jpeg[:-2] + b"\x11" * (len(tail)+1)
                                               + jpeg[-2:] + b"\x77"*511)
-            (sd / "EXPLORER/CONFIG.TXT").write_text("OWNER=SAM\nPHOTO_RES=5MP\n")
+            (sd / "EXPLORER/CONFIG.TXT").write_text("OWNER=SAM\nPHOTO_RES=NATIVE_VGA\n")
             shutil.copyfile(BUILD / "QUESTS.BIN", sd / "EXPLORER/QUESTS.BIN")
             subprocess.run([sys.executable, "tools/assets/pack_yuv_cards.py",
                             "--out-dir", sd / "CARDS"], cwd=ROOT, check=True)
@@ -78,7 +78,7 @@ class DeviceUITest(unittest.TestCase):
             for file in sd.glob("*.nv21"):
                 self.assertEqual(file.stat().st_size, 115200)
                 shutil.copy(file, BUILD)
-            screens = "week dex choose peek found complete lab shoot frame tools album record locked settings".split()
+            screens = "week dex choose peek found complete lab shoot frame tools album record locked settings test".split()
             grid = Image.new("RGB", (984, 1240), (76, 80, 90))
             for i, name in enumerate(screens):
                 data = (sd / f"{name}.nv21").read_bytes()

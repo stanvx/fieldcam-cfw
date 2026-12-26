@@ -133,7 +133,7 @@ def files_for_sd():
     if owner:
         check(re.fullmatch(r"[A-Z0-9 '\-]{1,12}", owner), "Invalid owner label")
         config = OUT / "CONFIG.TXT"
-        config.write_text(f"OWNER={owner}\nMODE=POINT_AND_SHOOT\nPHOTO_RES=NATIVE_VGA\n")
+        config.write_text(f"OWNER={owner}\nMODE=POINT_AND_SHOOT\nPHOTO_RES=CLEAN_2X\n")
         files["EXPLORER/CONFIG.TXT"] = config
     quests = files["EXPLORER/QUESTS.BIN"].read_bytes()
     check(quests in files["ARCADE.BIN"].read_bytes(), "Missing embedded Field Dex catalogue")

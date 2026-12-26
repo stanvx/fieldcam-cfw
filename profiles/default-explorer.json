@@ -6,7 +6,7 @@
   "camera_mode": "POINT_AND_SHOOT",
   "menu_ribbon": ["SHOOT", "VIDEO", "ALBUM", "SETTINGS", "FIELD DEX", "MUSIC"],
   "photo_quality": {
-    "photo_res": "NATIVE_VGA",
+    "photo_res": "CLEAN_2X",
     "target_width": 640,
     "target_height": 480,
     "sound_profile": "SOFT_SHUTTER",

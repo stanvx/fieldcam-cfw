@@ -27,6 +27,14 @@ xyx_frame_t *xyx_acquire(void);
 void xyx_present(xyx_frame_t *frame);
 void xyx_flip(void);
 void xyx_click(unsigned style);
+/* Sensor registers, addressed as page << 8 | register. Stock reloads its own table at power-on and on every lens flip. */
+enum { SENSOR_GC0310 = 0xa3 };
+int xyx_sensor_id(void);
+int xyx_sensor_read(unsigned reg);
+void xyx_sensor_write(unsigned reg, unsigned value);
+/* The encoder's 4-bit quality step for xyx_photo. */
+enum { JPEG_STOCK = 3 };
+void xyx_jpeg_step(unsigned step);
 bool xyx_photo(const fc_xyx_svc_t *s, unsigned width, unsigned height, char path[20]);
 int xyx_count(void);
 const char *xyx_item(int index, int *type);

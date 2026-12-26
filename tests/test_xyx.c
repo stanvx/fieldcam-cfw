@@ -74,10 +74,23 @@ xyx_frame_t *xyx_acquire(void)
 void xyx_present(xyx_frame_t *f) { assert(acquired && f==&frame); acquired=false; }
 void xyx_flip(void) { hw.lens^=1; }
 void xyx_click(unsigned profile) { sound=profile; }
+static uint8_t sensor[256], sensor_id=SENSOR_GC0310, jpeg_step=JPEG_STOCK;
+static unsigned sensor_writes, shots;
+static uint8_t shot[16][3];
+static void stock_registers(void)
+{
+    static const uint8_t table[][2]={{0x82,0x14},{0x8f,0xaa},{0x92,3},{0x93,3},{0x95,0x65},{0x96,0xf0}};
+    for (unsigned i=0;i<sizeof table/2;i++) sensor[table[i][0]]=table[i][1];
+}
+int xyx_sensor_id(void) { return sensor_id; }
+int xyx_sensor_read(unsigned reg) { assert(!acquired && reg<256); return sensor[reg]; }
+void xyx_sensor_write(unsigned reg,unsigned value) { assert(!acquired && reg<256); sensor[reg]=(uint8_t)value; sensor_writes++; }
+void xyx_jpeg_step(unsigned step) { assert(step<16); jpeg_step=(uint8_t)step; }
 bool xyx_photo(const fc_xyx_svc_t *s,unsigned w,unsigned h,char path[20])
 {
     assert(!acquired && s==io && preview);
     width=w;
+    shot[shots%16][0]=sensor[0x95]; shot[shots%16][1]=sensor[0x82]; shot[shots++%16][2]=jpeg_step;
     assert((w==640 && h==480) || (w==1280 && h==960));
     snprintf(path,20,"PHOTO/PHO%05u.JPG",++serial%100000);
     FILE *out=fopen(path,"wb");
@@ -182,7 +195,7 @@ static void test_launch(void)
     assert(legacy && fwrite(&old,1,sizeof old,legacy)==sizeof old);
     fclose(legacy);
     init();
-    assert(fc_state_validate(&a->st) && !a->st.photo_res && !strcmp(a->st.owner_name,"SAM"));
+    assert(fc_state_validate(&a->st) && a->st.photo_res==FC_RES_CLEAN_2X && !strcmp(a->st.owner_name,"SAM"));
     assert(fc_state_is_dex_caught(&a->st,4) && !fc_state_is_dex_caught(&a->st,2));
     assert(!remove("STATE.BIN"));
     fc_state_init_default(&old);
@@ -263,6 +276,44 @@ static void test_shoot(void)
     press(XYX_EV_LEFT); assert(!a->motion.frame_count);
     back();
     puts("PASS  Shoot, lens, six looks, five frames, timer, motion and clean preview");
+}
+static void start_photo_test(void)
+{
+    open_tile(SHOOT); press(XYX_EV_RIGHT); press(XYX_EV_UP); press(XYX_EV_UP);
+    shots=sensor_writes=0;
+    ok(); assert(a->testing && a->screen==SHOOT);
+}
+static void test_photo_test(void)
+{
+    static const uint8_t want[][3]={{0x65,0x14,3},{0x43,0x14,3},{0x65,0x0a,3},{0x43,0x0a,3},
+                                    {0x65,0x14,1},{0x65,0x14,2},{0x65,0x14,3}};
+    uint8_t before[256];
+    stock_registers(); memcpy(before,sensor,sizeof before);
+    fieldcam_state_t saved;
+    start_photo_test(); saved=a->st;
+    wait_ms(TRIAL_SETTLE_MS-100); assert(!shots); snapshot("test.nv21");
+    for (int i=0;i<20;i++) wait_ms(TRIAL_SETTLE_MS);
+    assert(!a->testing && shots==7 && !memcmp(shot,want,sizeof want) && !strcmp(a->toast?a->toast:"TEST DONE","TEST DONE"));
+    assert(width==1280 && !memcmp(before,sensor,sizeof before) && jpeg_step==JPEG_STOCK);
+    assert(!memcmp(&saved,&a->st,sizeof saved)); /* Test shots earn nothing. */
+    assert(strstr(a->log,"SENSOR 163 101 20 170 3 3 240\n"));
+
+    start_photo_test(); wait_ms(TRIAL_SETTLE_MS); wait_ms(100);
+    assert(sensor[0x95]==0x43); ok(); assert(a->testing);
+    back(); assert(!a->testing && a->screen==SHOOT && !memcmp(before,sensor,sizeof before));
+    start_photo_test(); wait_ms(TRIAL_SETTLE_MS); leave(); xyx_preview(true);
+    assert(!a->testing && !memcmp(before,sensor,sizeof before));
+
+    /* Another sensor, or unexpected values: read only. */
+    for (int other=0;other<2;other++) {
+        if (other) { sensor_id=SENSOR_GC0310; sensor[0x95]=1; } else sensor_id=0xb3;
+        start_photo_test();
+        for (int i=0;i<20;i++) wait_ms(TRIAL_SETTLE_MS);
+        assert(!a->testing && shots==4 && !sensor_writes && jpeg_step==JPEG_STOCK);
+    }
+    stock_registers();
+    back(); leave();
+    puts("PASS  Photo test shoots each setting, restores stock and never writes to an unknown sensor");
 }
 static void test_dex(void)
 {
@@ -534,7 +585,7 @@ int main(int argc,char **argv)
     FILE *f=fopen("EXPLORER/QUESTS.BIN","rb");
     assert(f && fread(&copy,1,sizeof copy,f)==sizeof copy && !memcmp(&copy,&quests,sizeof copy));
     assert(fgetc(f)==EOF && !fclose(f));
-    test_launch(); test_shoot(); test_dex(); test_week(); test_full_collection(); test_media(); test_parent(); test_lab();
+    test_launch(); test_shoot(); test_photo_test(); test_dex(); test_week(); test_full_collection(); test_media(); test_parent(); test_lab();
     leave();
     for (int i=0;i<10;i++) assert(!files[i]);
     printf("PASS  No open files, %u simulated saves, %zu bytes app state\n",serial,sizeof app);

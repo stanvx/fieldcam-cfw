@@ -13,7 +13,7 @@ static void test_state_checksum_and_corruption(void) {
     assert(sizeof(st) == 512);
     assert(fc_state_validate(&st));
     assert(st.camera_mode == FC_MODE_POINT_AND_SHOOT);
-    assert(st.photo_res == FC_RES_NATIVE_VGA);
+    assert(st.photo_res == FC_RES_CLEAN_2X);
 
     /* Corrupt a single byte and confirm checksum rejects it */
     st.dex_caught_bits[0] ^= 0x01u;
@@ -47,10 +47,10 @@ static void test_owner_name_and_config_txt(void) {
     assert(st.photo_res == FC_RES_CLEAN_2X);
     fc_settings_cycle_photo_res(&st);
     assert(st.photo_res == FC_RES_NATIVE_VGA);
-    fc_state_apply_config_txt(&st, "PHOTO_RES=CLEAN_2X\nPHOTO_RES=5MP\n");
-    assert(st.photo_res == FC_RES_NATIVE_VGA);
-    fc_state_apply_config_txt(&st, "PHOTO_RES=CLEAN_2X\nPHOTO_RES=4MP\n");
-    assert(st.photo_res == FC_RES_NATIVE_VGA);
+    fc_state_apply_config_txt(&st, "PHOTO_RES=NATIVE_VGA\nPHOTO_RES=5MP\n");
+    assert(st.photo_res == FC_RES_CLEAN_2X);
+    fc_state_apply_config_txt(&st, "PHOTO_RES=NATIVE_VGA\nPHOTO_RES=4MP\n");
+    assert(st.photo_res == FC_RES_CLEAN_2X);
     assert(st.sound_profile == FC_SOUND_SILENT);
     assert(st.creative_look == FC_LOOK_SUNNY_FILM);
     assert(st.photo_frame == FC_FRAME_BOTANICAL);

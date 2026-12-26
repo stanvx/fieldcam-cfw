@@ -89,6 +89,39 @@ void xyx_preview(bool enable)
     }
 }
 
+/* 0x41b5c writes {register, value}. 0x41bd8 reads {register}. 0x74ff8 points at the identity record that matched. */
+static void sensor_put(unsigned reg, unsigned value)
+{
+    uint8_t pair[2] = { (uint8_t)reg, (uint8_t)value };
+    FW(0x41b5c,void,uint8_t *)(pair);
+}
+
+int xyx_sensor_id(void)
+{
+    uint32_t record = RAM(uint32_t,0x74ff8);
+    if (record < 0x02000000u || record > 0x023fec00u) return -1;
+    return *(volatile uint8_t *)(record + 64);
+}
+
+int xyx_sensor_read(unsigned reg)
+{
+    uint8_t name[2] = { (uint8_t)reg, 0 };
+    sensor_put(0xfe,reg >> 8);
+    int value = FW(0x41bd8,int,uint8_t *)(name) & 0xff;
+    sensor_put(0xfe,0);
+    return value;
+}
+
+void xyx_sensor_write(unsigned reg, unsigned value)
+{
+    sensor_put(0xfe,reg >> 8);
+    sensor_put(reg,value);
+    sensor_put(0xfe,0);
+}
+
+/* 0x35078 maps a photo's quality through the 11 steps at 0x5d5a8. xyx_photo always lands on the last. */
+void xyx_jpeg_step(unsigned step) { RAM(uint8_t,0x5d5b2) = (uint8_t)(step & 15); }
+
 void xyx_flip(void) { CALL(0x42558); }
 void xyx_click(unsigned style) { if (style != 1) SET(0x05cb8,style == 0 ? 43 : 44); }
 

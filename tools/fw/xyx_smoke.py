@@ -4,6 +4,8 @@ from pathlib import Path
 import struct
 import sys
 
+from PIL import Image
+
 from emu_core import CPU, Mem, RAM0
 
 BUILD = Path(__file__).resolve().parents[2] / "build"
@@ -130,6 +132,19 @@ def carousel():
     print("PASS  Games carousel leaves cleanly with no memory leak, including when memory runs out")
 
 
+def factory_registers():
+    """The GC0310 table the factory loader writes, by page and register."""
+    image = (BUILD / "DestBin.bin").read_bytes()
+    page, regs = 0, {}
+    for i in range(0x7064c, 0x70898, 2):
+        reg, value = image[i:i+2]
+        if reg == 0xfe:
+            page = value & 0x0f
+        else:
+            regs[page, reg] = value
+    return regs
+
+
 def run(jpeg):
     mem = Mem()
     image = (BUILD / "DestBin.bin").read_bytes()
@@ -146,6 +161,14 @@ def run(jpeg):
     del files["EXPLORER/QUESTS.BIN"]
     executable, loader = "ARCADE.BIN", symbols()["fc_host_entry"]
     fds, frames, camera, opened = {}, [], [], []
+    big = BytesIO()
+    Image.new("RGB", (1280, 960), (120, 87, 62)).save(big, "JPEG")
+    doubled = big.getvalue()
+    identity = FRAME+256
+    mem.w(RAM0+0x74ff8, 4, identity)
+    mem.w(identity+64, 1, 0xa3)
+    for offset, value in ((4, 1), (5, 1), (6, 0x43), (7, 0x42)):
+        mem.w(RAM0+0x75000+offset, 1, value)
     mode = RAM0+0x72058
     assert len(files[executable]) % 512 == 0
     print(f"Testing {executable}, {len(files[executable])//512} full sectors")
@@ -232,9 +255,36 @@ def run(jpeg):
         fds[3] = (PHOTO, BytesIO())
         return 3
 
+    sensor, page, steps, trials = factory_registers(), 0, [], []
+    stock_sensor = dict(sensor)
+
+    def i2c_write(c):
+        nonlocal page
+        assert c.r[3] == 0x42 and c.r[6] == 1
+        reg, value = c.r[4], mem.r(c.r[5], 1)
+        if reg == 0xfe:
+            page = value
+        else:
+            assert (page, reg) in sensor
+            sensor[page, reg] = value
+
+    def i2c_read(c):
+        assert c.r[3] == 0x42 and c.r[6] == 1
+        mem.w(c.r[5], 1, sensor[page, c.r[4]])
+
     def encode(c):
-        assert c.r[4:6] == [640, 480]
-        fds[c.r[3]][1].write(jpeg)
+        size = tuple(c.r[4:6])
+        assert size in ((640, 480), (1280, 960)) and c.r[6] == 3 and page == 0
+        if size == (640, 480):
+            fds[c.r[3]][1].write(jpeg)
+            return 0
+        # Ask the factory's own lookup (0x35078) which encoder step this photo would use.
+        lookup = CPU(mem, {})
+        lookup.r[1] = RAM0+0x1e8000
+        lookup.call(RAM0+0x35078, [3, 1])
+        steps.append(mem.r(RAM0+0x5d5a8+mem.r(RAM0+0x73f0b, 1), 1))
+        trials.append((sensor[0, 0x95], sensor[0, 0x82]))
+        fds[c.r[3]][1].write(doubled)
         return 0
 
     def decode(c):
@@ -264,6 +314,7 @@ def run(jpeg):
         0x1bfa8: lambda c: now, 0x1be50: receive, 0x18130: lambda c: FB,
         0x190bc: snapshot, 0x1cac8: acquire, 0x302fc: viewfinder,
         0x345a0: lambda c: 2000000, 0x07268: new_photo, 0x40920: encode, 0x40540: decode,
+        0x2ef84: i2c_write, 0x2f044: i2c_read,
     }
     stubs.update({RAM0+k: v for k, v in services.items()})
     cpu = CPU(mem, stubs)
@@ -319,10 +370,10 @@ def run(jpeg):
     assert "EXPLORER/QUESTS.BIN" not in opened
     assert frames[0] == (BUILD / "first-week.nv21").read_bytes()
     assert int.from_bytes(files[STATE][508:], "little") == sum(files[STATE][:508])
-    assert files[PHOTO] == jpeg and len(files[STATE]) == 512 and files[STATE][506] == 1
+    assert files[PHOTO] == doubled and len(files[STATE]) == 512 and files[STATE][506] == 1
     print(f"PASS  Field Dex: {cpu.steps:,} instructions, first screen matches the C tests")
     log = files[LOG].decode("ascii").splitlines()
-    assert log[0].startswith("PHOTO 1 0 3 0 ") and log[1].startswith("JPEG ") and " 1 255 216 " not in log[0]
+    assert log[0].startswith("PHOTO 2 0 3 0 ") and log[1].startswith("JPEG ") and " 1 255 216 " not in log[0]
     print("PASS  Field Dex: photo taken, star saved, Back returns to Games. Log: " + "; ".join(log[:2]))
     first = {}
     for slot, name in ((1, "Colour Lab"), (2, "Studio")):
@@ -331,6 +382,14 @@ def run(jpeg):
         (BUILD / f"live-{slot}.nv21").write_bytes(camera[0])
         print(f"PASS  {name} opens, runs live and returns to Games")
     assert first[1] != first[2]
+    right, up = 34, 29
+    steps.clear()
+    trials.clear()
+    assert play(2, tick, right, up, up, ok, *[tick]*40, back) == 7
+    assert steps == [3, 3, 3, 3, 1, 2, 3], steps
+    assert trials == [(0x65, 0x14), (0x43, 0x14), (0x65, 0x0a), (0x43, 0x0a)] + [(0x65, 0x14)]*3, trials
+    assert sensor == stock_sensor and page == 0 and mem.r(RAM0+0x5d5b2, 1) == 3
+    print("PASS  Photo test: factory I2C and quality code see each setting, then the factory values again")
     for reason, last in (("Power hold", 38), ("Three idle minutes", "idle")):
         assert play(0, tick, last) == 1
         print(f"PASS  {reason} still powers off from inside an app")
