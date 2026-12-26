@@ -100,6 +100,7 @@ const char *xyx_item(int idx,int *type)
     *type=idx==2?4:3;
     return idx==2?"PHOTO/PHO00001.JPG":"VIDEO/MOV00000.AVI";
 }
+xyx_diag_t xyx_diag;
 bool xyx_decode(int fd,uint8_t *data) { assert(files[fd]); decodes++; memset(data,128,sizeof pixels); return true; }
 bool xyx_record(const fc_xyx_svc_t *s) { assert(s==io); clips++; return true; }
 bool xyx_recording(void) { return clips!=0; }
@@ -215,12 +216,12 @@ static void test_shoot(void)
     assert(a->screen==SHOOT && !a->hunt && pixels[36*320+12]==scene.y);
     snapshot("shoot.nv21");
     snap();
-    assert(!jpeg_ok("truncated.jpg",640,480));
-    assert(!jpeg_ok("missing-eoi.jpg",640,480));
-    assert(!jpeg_ok("unaligned.jpg",640,480));
-    assert(jpeg_ok("sector.jpg",640,480));
-    assert(jpeg_ok("boundary.jpg",640,480));
-    for (unsigned i=0;i<sample_count;i++) assert(jpeg_ok(samples[i],640,480));
+    assert(jpeg_check("truncated.jpg",640,480));
+    assert(jpeg_check("missing-eoi.jpg",640,480));
+    assert(jpeg_check("unaligned.jpg",640,480));
+    assert(!jpeg_check("sector.jpg",640,480));
+    assert(!jpeg_check("boundary.jpg",640,480));
+    for (unsigned i=0;i<sample_count;i++) assert(!jpeg_check(samples[i],640,480));
     if (sample_count) printf("PASS  %u camera JPEGs accepted with their original sector tails\n",sample_count);
     assert(serial==1 && width==640 && !fc_state_dex_caught_count(&a->st));
     press(XYX_EV_LEFT); assert(hw.lens);

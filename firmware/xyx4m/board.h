@@ -16,6 +16,9 @@ typedef struct {
     bool shutter;
 } xyx_status_t;
 
+/* What the last photo or decode call saw. The app writes it to EXPLORER/LOG.TXT. */
+typedef struct { int step, fd, rc; unsigned size, free; } xyx_diag_t;
+extern xyx_diag_t xyx_diag;
 xyx_status_t xyx_status(void);
 uint8_t xyx_game_slot(void);
 uint32_t xyx_calendar_seconds(void);

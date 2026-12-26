@@ -302,6 +302,8 @@ typedef struct {
     uint8_t ghost[GHOST], candidate[GHOST];
     bool frame_ready;
     char fav[FAV_CAP+1];
+    char log[2048], failure[16];
+    unsigned log_len, log_saved;
     /* The card driver moves whole sectors straight to the caller's address without fixing alignment.
        Only this block touches the card. */
     uint8_t scratch[4096] __attribute__((aligned(64)));
@@ -369,6 +371,49 @@ static void toast(const char *msg)
     a->toast = msg;
     a->toast_at = io->now_ms ? io->now_ms() : a->now;
     a->drawing = true;
+}
+
+/* EXPLORER/LOG.TXT holds the photo and picture steps of the last session, for faults that only show on the camera. */
+static void note(const char *tag, const int *values, unsigned n)
+{
+    if (a->log_len+strlen(tag)+n*12+2 > sizeof a->log) return;
+    while (*tag) a->log[a->log_len++]=*tag++;
+    for (unsigned i=0;i<n;i++) {
+        char digits[10];
+        unsigned k=0, v=values[i]<0?0u-(unsigned)values[i]:(unsigned)values[i];
+        a->log[a->log_len++]=' ';
+        if (values[i]<0) a->log[a->log_len++]='-';
+        do { digits[k++]='0'+v%10; v/=10; } while (v);
+        while (k) a->log[a->log_len++]=digits[--k];
+    }
+    a->log[a->log_len++]='\n';
+}
+
+static void note_board(const char *tag, int item)
+{
+    int v[]={item,xyx_diag.step,xyx_diag.fd,xyx_diag.rc,(int)xyx_diag.size,(int)xyx_diag.free};
+    note(tag,v,6);
+}
+
+static void store_log(void)
+{
+    if (a->log_len==a->log_saved || a->hw.sd!=4) return;
+    int fd=io->f_open("EXPLORER/LOG.TXT",11);
+    if (fd<0) return;
+    if (put(fd,a->log,a->log_len)) a->log_saved=a->log_len;
+    io->f_close(fd);
+}
+
+/* A numbered error names the step that failed. */
+static const char *failure(const char *msg, unsigned step)
+{
+    unsigned n=strlen(msg);
+    memcpy(a->failure,msg,n);
+    a->failure[n]=' ';
+    a->failure[n+1]='0'+step%10;
+    a->failure[n+2]=0;
+    store_log();
+    return a->failure;
 }
 
 static bool load_state(const char *path, fieldcam_state_t *st)
@@ -505,15 +550,18 @@ static void load_frame(void)
     if (a->st.photo_frame && !a->frame_ready) toast("FRAME ERROR");
 }
 
-static bool jpeg_ok(const char *path, unsigned w, unsigned h)
+/* 0 when the file is a whole JPEG of this size, else the step that failed. */
+static unsigned jpeg_check(const char *path, unsigned w, unsigned h)
 {
     int fd = io->f_open(path,1);
-    if (fd<0) return false;
+    if (fd<0) return 1;
     uint8_t *buf = a->scratch;
     unsigned size = io->f_size(fd), n = size < 2048 ? size : 2048;
     unsigned scan = 0;
     bool ok = false, dimensions = false;
-    if (n >= 12 && io->f_read(fd,buf,n)==(int)n && buf[0]==255 && buf[1]==216) {
+    int got = n >= 12 ? io->f_read(fd,buf,n) : 0;
+    int seen[] = {(int)size,got,buf[0],buf[1],buf[2],buf[3],0,0};
+    if (n >= 12 && got==(int)n && buf[0]==255 && buf[1]==216) {
         for (unsigned p=2; p+9<n && buf[p]==255;) {
             if (buf[p+1]==255) { p++; continue; }
             unsigned length = buf[p+2]*256u+buf[p+3];
@@ -553,7 +601,10 @@ static bool jpeg_ok(const char *path, unsigned w, unsigned h)
         }
     }
     io->f_close(fd);
-    return ok;
+    seen[6]=(int)scan;
+    seen[7]=ok;
+    note("JPEG",seen,8);
+    return ok ? 0 : scan ? 4 : dimensions ? 3 : 2;
 }
 
 static bool media_path(const char *p, bool movie)
@@ -988,6 +1039,9 @@ static bool decode_photo(int fd)
     io->dcache_wb(y,XYX_FB_TOTAL_SIZE);
     bool ok=xyx_decode(fd,y);
     io->dcache_inval(y,XYX_FB_TOTAL_SIZE);
+    note_board("PICTURE",a->item);
+    int seen[]={y[0],y[120*320+160],y[239*320+319],uv[0],uv[60*320+160]};
+    note("PIXELS",seen,5);
     return ok;
 }
 
@@ -1022,7 +1076,8 @@ static void album(void)
     }
     if (!a->media_ok) {
         box(0,0,320,240,COL_BG);
-        center(160,112,!review && a->count<=0?"EMPTY":"FILE ERROR",COL_CREAM);
+        center(160,112,!review && a->count<=0?"EMPTY":
+               failure("FILE ERROR",a->path[0]?fd<0?1:2:3),COL_CREAM);
     } else if (!photo) {
         box(118,68,84,80,COL_SURFACE);
         for (int i=0;i<16;i++) box(146+i*2,82+i*3/2,2,50-i*3,COL_GOLD);
@@ -1138,8 +1193,14 @@ static void capture(void)
     unsigned scale=a->st.photo_res+1;
     char path[20]={0};
     a->pending=false;
-    if (a->hw.sd!=4 || !xyx_photo(io,640*scale,480*scale,path)) { toast("PHOTO ERROR"); return; }
-    if (!media_path(path,false) || !jpeg_ok(path,640*scale,480*scale)) { toast("SAVE ERROR"); return; }
+    if (a->hw.sd!=4 || !xyx_photo(io,640*scale,480*scale,path)) {
+        note_board("PHOTO",(int)scale);
+        toast(failure("PHOTO ERROR",(unsigned)xyx_diag.step));
+        return;
+    }
+    note_board("PHOTO",(int)scale);
+    unsigned fault=media_path(path,false)?jpeg_check(path,640*scale,480*scale):5;
+    if (fault) { toast(failure("SAVE ERROR",fault)); return; }
     fieldcam_state_t prev=a->st;
     if (a->hunt) a->st.camera_mode=FC_MODE_EXPLORER;
     fc_capture_result_t result=fc_state_record_capture(&a->st,a->hunt?clue(a->target)->id:FC_DEX_MAX_ITEMS);
@@ -1564,6 +1625,7 @@ void fc_app_main(const fc_xyx_svc_t *svc)
         if (!a->quit && !a->movie && !a->recording) io->sleep_ms(1);
     }
     leave();
+    store_log();
     power=power || a->sleep.state==FC_SLEEPING;
     io->free_mem(a);
     a=NULL;

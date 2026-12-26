@@ -11,6 +11,7 @@ SD = BUILD / "sd_card"
 SYS, FB, FRAME = RAM0+0x75e38, RAM0+0x90000, RAM0+0x88000
 PHOTO = "PHOTO/PHO00024.JPG"
 STATE = "EXPLORER/DEX.BIN"
+LOG = "EXPLORER/LOG.TXT"
 TILES, TILE_BYTES, SELECTED, GAME_FN = 8, 21600, RAM0+0x72820, RAM0+0x75f30
 STOCK_GAMES = [RAM0+a for a in (0x164a8, 0x16bac, 0x1a278, 0x1b2fc, 0x17b5c)]
 
@@ -171,7 +172,7 @@ def run(jpeg):
         name = mem.ram[start:mem.ram.index(0, start)].decode("ascii")
         opened.append(name)
         if c.r[4] != 1:
-            assert c.r[4] == 11 and name == STATE
+            assert c.r[4] == 11 and name in (STATE, LOG)
             files[name] = b""
         if name not in files:
             return 0xffffffff
@@ -184,7 +185,7 @@ def run(jpeg):
         assert 0 <= pos <= len(mem.ram)-n
         assert n < 512 or pos % 16 == 0, f"Whole-sector transfer of {name} to unaligned {pos:#x}"
         if c.pc == RAM0+0x54494:
-            assert name == STATE
+            assert name in (STATE, LOG)
             return handle.write(mem.ram[pos:pos+n])
         data = handle.read(n)
         mem.ram[pos:pos+len(data)] = data
@@ -247,7 +248,7 @@ def run(jpeg):
         0x5450c: lambda c: fds[c.r[3]][1].seek(c.r[4], c.r[5]),
         0x1bfa8: lambda c: now, 0x1be50: receive, 0x18130: lambda c: FB,
         0x190bc: snapshot, 0x1cac8: acquire, 0x302fc: viewfinder,
-        0x07268: new_photo, 0x40920: encode, 0x40540: decode,
+        0x345a0: lambda c: 2000000, 0x07268: new_photo, 0x40920: encode, 0x40540: decode,
     }
     stubs.update({RAM0+k: v for k, v in services.items()})
     cpu = CPU(mem, stubs)
@@ -304,7 +305,9 @@ def run(jpeg):
     assert int.from_bytes(files[STATE][508:], "little") == sum(files[STATE][:508])
     assert files[PHOTO] == jpeg and len(files[STATE]) == 512 and files[STATE][506] == 1
     print(f"PASS  Field Dex: {cpu.steps:,} instructions, first screen matches the C tests")
-    print("PASS  Field Dex: photo taken, star saved, Back returns to Games")
+    log = files[LOG].decode("ascii").splitlines()
+    assert log[0].startswith("PHOTO 1 0 3 0 ") and log[1].startswith("JPEG ") and " 1 255 216 " not in log[0]
+    print("PASS  Field Dex: photo taken, star saved, Back returns to Games. Log: " + "; ".join(log[:2]))
     first = {}
     for slot, name in ((1, "Colour Lab"), (2, "Studio")):
         assert play(slot, tick, tick, back) == 7 and camera

@@ -73,6 +73,7 @@ The tests write `build/field-dex.png` from all 120 packed pictures. The bottom r
 | Studio → Album | Left and Right browse photos and clips. Up toggles a favourite. OK hearts a photo or plays a clip. There is no delete or format in the app. |
 | Studio → Down | OK starts and stops recording. It stops at ten minutes, 1 GiB or the card reserve. |
 | Studio → Tools → Parents | Hold OK for three seconds. Games: Open plays the five originals freely, Parent asks for the same hold when one is chosen, Off keeps them closed until a parent changes it. Field Dex, Colour Lab and Studio stay open. The hold deters a child; it is not a password. |
+| Errors | A numbered error names the failed step, and `EXPLORER/LOG.TXT` holds the photo and picture steps of the last session. PHOTO ERROR: 1 card, 2 create file, 3 name, 4 encoder. SAVE ERROR: 1 open, 2 start of file, 3 size, 4 end of file, 5 name. FILE ERROR: 1 open, 2 decode, 3 list. |
 | Recovery | Without the card, or with ARCADE.BIN missing, the three new tiles return to Games. The camera and the five original games still work. |
 
 The app requests an 8-bit baseline JPEG at 640×480 by default. **2×** requests 1280×960. Enlarging the saved file adds no sensor detail. Legacy 4MP and 5MP selections fall back to native. The app checks the encoded dimensions and end marker before recording a find. The board routines, physical timing, audio, preview and actual files still require camera tests.
