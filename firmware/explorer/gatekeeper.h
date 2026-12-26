@@ -46,5 +46,6 @@ void fc_settings_cycle_game_policy(fieldcam_state_t *st);
 void fc_settings_cycle_photo_res(fieldcam_state_t *st);
 void fc_settings_cycle_sound(fieldcam_state_t *st);
 void fc_settings_cycle_look(fieldcam_state_t *st);
+void fc_settings_cycle_frame(fieldcam_state_t *st);
 
 #endif /* FIELDCAM_GATEKEEPER_H */

@@ -93,3 +93,8 @@ void fc_settings_cycle_look(fieldcam_state_t *st) {
     st->creative_look = (uint8_t)((st->creative_look + 1u) % FC_LOOK_COUNT);
     fc_state_seal(st);
 }
+
+void fc_settings_cycle_frame(fieldcam_state_t *st) {
+    st->photo_frame = (uint8_t)((st->photo_frame + 1u) % FC_FRAME_COUNT);
+    fc_state_seal(st);
+}

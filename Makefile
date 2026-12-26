@@ -32,16 +32,24 @@ studio: quests
 		--cards-dir assets/cards \
 		--out build/studio.html
 
-build: studio
+color-lut:
+	$(PYTHON) tools/color/generate_lut.py --out firmware/color_engine/uv_lut.h
+
+build: studio color-lut
 	$(CC) $(CFLAGS) -Ifirmware/explorer \
 		firmware/explorer/explorer_state.c \
 		firmware/explorer/hud_renderer.c \
 		firmware/explorer/gatekeeper.c \
 		tests/test_explorer.c \
 		-o build/test_explorer
+	$(CC) $(CFLAGS) -Ifirmware/color_engine \
+		firmware/color_engine/color_engine.c \
+		tests/test_color_engine.c \
+		-o build/test_color_engine
 
 c-tests: build
 	./build/test_explorer
+	./build/test_color_engine
 
 py-tests: build
 	$(PYTHON) -m unittest discover -s tests -v

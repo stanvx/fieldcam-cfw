@@ -32,13 +32,33 @@ def load_menu_icons(menu_dir: Path | None) -> dict[str, str]:
     icons: dict[str, str] = {}
     if not menu_dir or not menu_dir.is_dir():
         return icons
-    for name in ("shoot", "quest", "album", "music", "arcade", "settings"):
+    for name in ("shoot", "video", "quest", "album", "music", "arcade", "settings"):
         for ext in (".png", ".jpg", ".jpeg"):
             p = menu_dir / f"{name}{ext}"
             if p.is_file():
                 icons[name] = encode_png_data_uri(p)
                 break
     return icons
+
+
+def load_frame_overlays(frames_dir: Path | None) -> dict[str, str]:
+    frames: dict[str, str] = {}
+    if not frames_dir or not frames_dir.is_dir():
+        return frames
+    mapping = {
+        "POLAROID": "01_polaroid",
+        "FIELD_JOURNAL": "02_field_journal",
+        "BOTANICAL": "03_botanical",
+        "SPACE_VISOR": "04_space_visor",
+        "COMIC_STRIP": "05_comic_strip",
+    }
+    for key, stem in mapping.items():
+        for ext in (".png", ".jpg", ".jpeg"):
+            p = frames_dir / f"{stem}{ext}"
+            if p.is_file():
+                frames[key] = encode_png_data_uri(p)
+                break
+    return frames
 
 
 def load_card_images(cards_dir: Path | None) -> dict[str, str]:
@@ -148,6 +168,24 @@ HTML_TEMPLATE = """<!doctype html>
       <option value="LOCKED_OFF">LOCKED_OFF (Disabled)</option>
       <option value="OPEN">OPEN (Visible on Menu)</option>
     </select>
+    <label>Photo Style (Filter)</label>
+    <select id="styleSelect">
+      <option value="NATURAL">NATURAL (Native VGA)</option>
+      <option value="SUNNY_FILM">SUNNY FILM (Warm Kodak)</option>
+      <option value="COMIC_POP">COMIC POP (Storybook)</option>
+      <option value="GAME_BOY">GAME BOY (Retro Olive)</option>
+      <option value="NOIR_BW">NOIR B&amp;W (High Contrast)</option>
+      <option value="CYANOTYPE">CYANOTYPE (Explorer Blue)</option>
+    </select>
+    <label>Photo Frame (/EXPLORER/FRAMES/)</label>
+    <select id="frameSelect">
+      <option value="NONE">NONE (Clean Borderless)</option>
+      <option value="POLAROID">POLAROID (Warm Cream)</option>
+      <option value="FIELD_JOURNAL">FIELD JOURNAL (Brass &amp; Compass)</option>
+      <option value="BOTANICAL">BOTANICAL (Storybook Leaves)</option>
+      <option value="SPACE_VISOR">SPACE VISOR (Astronaut HUD)</option>
+      <option value="COMIC_STRIP">COMIC STRIP (Bold Panel)</option>
+    </select>
     <label>Active Habitat Pack</label>
     <select id="packSelect"></select>
     <label class="toggle-row">
@@ -175,6 +213,10 @@ const cardImgs = {};
 for (const [k, uri] of Object.entries(DATA.cardImages || {})) {
   const im = new Image(); im.src = uri; cardImgs[k] = im;
 }
+const frameImgs = {};
+for (const [k, uri] of Object.entries(DATA.frameOverlays || {})) {
+  const im = new Image(); im.src = uri; frameImgs[k] = im;
+}
 
 const state = {
   screen: 'BOOT', // BOOT | VIEWFINDER | MENU | DEX | PARENT
@@ -182,11 +224,13 @@ const state = {
   owner: '',
   mode: 'EXPLORER',
   games: 'HIDDEN_HOLD',
+  style: 'NATURAL',
+  frame: 'NONE',
   packIdx: 0,
   targetIdx: 0,
   menuSel: 0,
   sdHasCards: true,
-  caught: {}, // dexId -> { capturedDataUrl }
+  caught: {}, // dexId -> { thumb }
   filmCount: 0,
   filmLimit: 24,
   hudEnabled: true,
@@ -236,7 +280,8 @@ function updateConfigPreview() {
     `GAMES=${state.games}`,
     'PHOTO_RES=NATIVE_VGA',
     'SOUND=SOFT',
-    'LOOK=NATURAL',
+    `STYLE=${state.style}`,
+    `FRAME=${state.frame}`,
     `FILM_ROLL_LIMIT=${state.filmLimit}`,
   ];
   document.getElementById('configPreview').textContent = lines.join('\\n');
@@ -256,7 +301,20 @@ function beep(freq, dur) {
   } catch (_) {}
 }
 
+function styleFilterCss(style) {
+  switch (style) {
+    case 'SUNNY_FILM': return 'sepia(0.28) saturate(1.35) contrast(1.06) brightness(1.04)';
+    case 'COMIC_POP':  return 'saturate(1.65) contrast(1.22)';
+    case 'GAME_BOY':   return 'grayscale(1) sepia(0.85) hue-rotate(42deg) saturate(1.4) contrast(1.35)';
+    case 'NOIR_BW':    return 'grayscale(1) contrast(1.45)';
+    case 'CYANOTYPE':  return 'grayscale(1) sepia(1) hue-rotate(175deg) saturate(2.2) contrast(1.15)';
+    default:           return 'none';
+  }
+}
+
 function drawSimulatedScene(t) {
+  ctx.save();
+  ctx.filter = styleFilterCss(state.style);
   const g = ctx.createLinearGradient(0, 0, 0, 240);
   g.addColorStop(0, '#6bb8f0');
   g.addColorStop(0.55, '#b6e2fa');
@@ -269,6 +327,14 @@ function drawSimulatedScene(t) {
   ctx.beginPath(); ctx.arc(cx, 62, 18, 0, Math.PI*2); ctx.arc(cx+18, 56, 22, 0, Math.PI*2); ctx.arc(cx+38, 63, 16, 0, Math.PI*2); ctx.fill();
   ctx.fillStyle = '#255c2e';
   ctx.beginPath(); ctx.arc(58, 162, 46, 0, Math.PI*2); ctx.arc(266, 168, 50, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+  // Overlay selected 30x photo frame if active
+  if (state.frame !== 'NONE') {
+    const fImg = frameImgs[state.frame];
+    if (fImg && fImg.complete && fImg.naturalWidth > 0) {
+      ctx.drawImage(fImg, 0, 0, 320, 240);
+    }
+  }
 }
 
 function drawMenuTile(x, y, w, h, key, label, selected) {
@@ -435,20 +501,20 @@ function render(now) {
 
     const tiles = [
       { key: 'shoot', label: 'SHOOT' },
+      { key: 'video', label: 'VIDEO' },
       { key: 'quest', label: 'FIELD DEX' },
       { key: 'album', label: 'ALBUM' },
       { key: 'music', label: 'MUSIC' },
+      { key: 'settings', label: 'SETTINGS' },
     ];
-    if (state.games === 'OPEN') tiles.push({ key: 'arcade', label: 'GAMES' });
-
-    const cols = tiles.length <= 4 ? 2 : 3;
-    const tw = cols === 2 ? 132 : 92;
-    const th = 78;
-    const gap = 12;
+    const cols = 3;
+    const tw = 92;
+    const th = 84;
+    const gap = 10;
     const startX = (320 - (cols * tw + (cols - 1) * gap)) / 2;
     tiles.forEach((t, i) => {
       const col = i % cols, row = Math.floor(i / cols);
-      drawMenuTile(startX + col * (tw + gap), 42 + row * (th + 10), tw, th, t.key, t.label, i === state.menuSel);
+      drawMenuTile(startX + col * (tw + gap), 40 + row * (th + 10), tw, th, t.key, t.label, i === state.menuSel);
     });
   } else if (state.screen === 'PARENT') {
     ctx.fillStyle = '#171b28'; ctx.fillRect(0, 0, 320, 240);
@@ -537,6 +603,8 @@ document.getElementById('ownerInput').oninput = (e) => {
 };
 document.getElementById('modeSelect').onchange = (e) => { state.mode = e.target.value; updateConfigPreview(); };
 document.getElementById('gamesSelect').onchange = (e) => { state.games = e.target.value; updateConfigPreview(); };
+document.getElementById('styleSelect').onchange = (e) => { state.style = e.target.value; updateConfigPreview(); };
+document.getElementById('frameSelect').onchange = (e) => { state.frame = e.target.value; updateConfigPreview(); };
 packSel.onchange = (e) => { state.packIdx = Number(e.target.value); state.targetIdx = 0; };
 document.getElementById('sdCardsToggle').onchange = (e) => { state.sdHasCards = e.target.checked; };
 document.getElementById('btnReset').onclick = () => { state.caught = {}; state.filmCount = 0; state.targetIdx = 0; };
@@ -566,6 +634,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quests", type=Path, required=True)
     parser.add_argument("--menu-dir", type=Path, required=False, default=Path("assets/menu"))
     parser.add_argument("--cards-dir", type=Path, required=False, default=Path("assets/cards"))
+    parser.add_argument("--frames-dir", type=Path, required=False, default=Path("assets/frames"))
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
 
@@ -573,13 +642,15 @@ def main(argv: list[str] | None = None) -> int:
         "quests": load_quests(args.quests),
         "menuIcons": load_menu_icons(args.menu_dir),
         "cardImages": load_card_images(args.cards_dir),
+        "frameOverlays": load_frame_overlays(args.frames_dir),
     }
     html = HTML_TEMPLATE.replace("__PAYLOAD_JSON__", json.dumps(payload))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(html, encoding="utf-8")
     print(
         f"Built interactive simulator: {args.out} "
-        f"({len(payload['menuIcons'])} menu icons, {len(payload['cardImages']) // 2} SD cards)"
+        f"({len(payload['menuIcons'])} menu icons, {len(payload['cardImages']) // 2} SD cards, "
+        f"{len(payload['frameOverlays'])} 30x frames)"
     )
     return 0
 

@@ -1,14 +1,14 @@
 # FieldCam • First Words
 
-The compass opens a field journal. Each clue shows one familiar object. Find it, take a picture, and the picture becomes that entry. A retake can improve a page. It never earns another star or opens a game.
+The compass opens a field journal. Each clue shows one familiar object. Find it and take a picture to mark the entry. Open the entry to see your photo or retake it. It never earns another star or opens a game.
 
-| [Menu](mocks/01_main_menu.png) | [Peek · photo set](mocks/02_viewfinder_peek.png) |
+| [Menu](mocks/01_main_menu.png) | [Peek](mocks/02_viewfinder_peek.png) |
 | --- | --- |
 | ![Four enamel tools with Shoot selected](mocks/01_main_menu.png) | ![Green leaf on a sunlit trail](mocks/02_viewfinder_peek.png) |
-| [Field Dex · illustrated set](mocks/03_quest_board.png) | [Parent Settings](mocks/04_parent_settings.png) |
-| ![Three collected photos and two illustrated clues](mocks/03_quest_board.png) | ![Camera Mode open with Explorer selected](mocks/04_parent_settings.png) |
+| [Field Dex](mocks/03_quest_board.png) | [Parent Settings](mocks/04_parent_settings.png) |
+| ![Five illustrated clues with three discoveries marked](mocks/03_quest_board.png) | ![Camera Mode open with Explorer selected](mocks/04_parent_settings.png) |
 
-These are native-size design references. The screens show separate moments and two interchangeable clue sets. The photos standing in for captures are examples. The device should always use the child's own thumbnails.
+Use the same illustration for a target in the HUD, Peek and Field Dex, before and after capture. Keep the child's photos on a separate review screen and in Album. The live camera feed remains visible behind the viewfinder controls.
 
 ## Display
 
@@ -46,8 +46,8 @@ Use index 0 for transparency. Avenir Next Heavy sets the mock labels, Bold sets 
 
 ## Field Dex
 
-- The header replaces the owner title with FIELD DEX and shows a habitat selector at (174, 10, 130, 22). The six cells are 92 × 88 at x = 12, 114, 216 and y = 45, 142. A 2 px cream outline sits 3 px outside the focused cell. Move with the D-pad. Shutter on a clue opens its finder. On a collected photo, offer a review and retake.
-- For a discovery place the 80 × 60 thumbnail at (+6, +5) on gold, then a dark 20 px disc with a star at (+79, +12). For a clue place the 64 × 64 illustration at (+14, +4) on slate. Use 62% saturation and 88% brightness in the reference. On hardware use a precomputed palette lookup. Center captions at (+46, +82).
+- The header replaces the owner title with FIELD DEX and shows a habitat selector at (174, 10, 130, 22). The six cells are 92 × 88 at x = 12, 114, 216 and y = 45, 142. A 2 px cream outline sits 3 px outside the focused cell. Move with the D-pad. Shutter on a clue opens its finder. On a discovered entry, open the child's photo in a separate review view with a retake action. Back restores the same grid focus.
+- Keep the 64 × 64 illustration at (+14, +4) in both states. An actual colour clue such as RED uses a 50 px swatch on ivory. For a discovery, show the original colours on a gold frame and a dark 20 px disc with a star at (+79, +12). For an undiscovered clue, use a slate frame, 62% saturation and 88% brightness. On hardware use a precomputed palette lookup. Center captions at (+46, +82).
 - Number by pack order, independently of image IDs. Backyard uses #01 LEAF, #02 BUG, #03 BARK, #04 RED and #05 CLOUD. FLOWER belongs to Camping. The sixth cell shows habitat and total counts from the loaded packs. The example shows 3/5 and 3/20. Select it to change habitat. At five discoveries keep the collection available for retakes.
 
 ## Parent Settings
@@ -69,24 +69,14 @@ Up and Down move rows. Shutter opens an editor and confirms. Left and Right chan
 
 ## SD artwork and missing pictures
 
-The default [picture dictionary](../../assets/cards/) uses one illustrated subject on ivory. The [photographic set](../../assets/photos/) has the same ten filenames. Choose one input directory for the card packer and Studio. For example, pass `--in-dir assets/photos` to the packer and `--cards-dir assets/photos` to Studio for the photo treatment. The [menu](../../assets/menu/) uses transparent PNGs. Neither set embeds captions.
+The [picture dictionary](../../assets/cards/) uses one illustrated subject on ivory. Use the same directory for the card packer and Studio. The [menu](../../assets/menu/) uses transparent PNGs. Keep captions separate from artwork.
 
 Each 256 × 256 master packs to one 4,680-byte FCRD v1 file with an 8-byte header followed by 24 × 24 and 64 × 64 indexed pixels. Ten clues and six icons take 74,880 bytes before filesystem overhead. The 216-colour cube adds grain to pale backgrounds and can lose fine fur, spokes and glass highlights. Keep the large silhouette. Repaint only changed regions, including the full previous card and its shadow when clearing.
 
-If the SD card or an individual `/EXPLORER/CARDS/<ID>_<NAME>.CRD` is absent, unreadable, truncated or invalid, clear the old image immediately. Move the HUD word to x = 6. Pressing Right opens a compact word card (96, 94, 128, 52) with centered text. Center the word in an uncollected Dex cell. Use a colour swatch only for an actual colour clue. Never show an empty picture well, fabricated icon, broken-file glyph or previous target. A valid captured thumbnail always takes priority. If that thumbnail disappears, preserve the discovery and caption without substituting a reference picture for the child's photo. Missing storage must never signal a successful save.
+If the SD card or an individual `/EXPLORER/CARDS/<ID>_<NAME>.CRD` is absent, unreadable, truncated or invalid, clear the old image immediately. Move the HUD word to x = 6. Pressing Right opens a compact word card (96, 94, 128, 52) with centered text. Center the word in the Dex cell. Use a colour swatch only for an actual colour clue. Never show an empty picture well, fabricated icon, broken-file glyph or previous target. Keep the discovery star even when the clue is missing. If a saved photo is unavailable, show a storage error on review and offer a retake. Missing storage must never signal a successful save.
 
 ## Artwork sources
 
 The built-in image generator produced the enamel tools and the picture dictionary. The prompt set specified front-facing rounded enamel miniatures with petrol rims, amber, ivory, turquoise, vermilion and upper-left highlights on transparency. The six subjects were a glass-lens field camera, brass compass, instant landscape prints, padded headphones, star cup and gear. The clue plate used opaque gouache, bold coloured contours, ivory paper, one isolated object per cell and no lettering. Subjects were a leaf, ladybug, sunflower, bark-covered trunk, cloud, toy car, wheel, book, glass marble and matching plush bear.
 
-The photos are square crops of PxHere images marked [CC0](https://creativecommons.org/publicdomain/zero/1.0/) on their individual source pages. BOOK uses a stack of hardcovers to make the page edges clear without relying on a particular cover.
-
-| Backyard and Camping | Indoor |
-| --- | --- |
-| [11 LEAF](https://pxhere.com/en/photo/988250) | [19 TOY](https://pxhere.com/en/photo/124418) |
-| [12 BUG](https://pxhere.com/en/photo/965082) | [20 WHEEL](https://pxhere.com/en/photo/855059) |
-| [13 FLOWER](https://pxhere.com/en/photo/629870) | [21 BOOK](https://pxhere.com/en/photo/937988) |
-| [14 BARK](https://pxhere.com/en/photo/697878) | [23 SHINY](https://pxhere.com/en/photo/915002) |
-| [15 CLOUD](https://pxhere.com/en/photo/667137) | [24 SOFT](https://pxhere.com/en/photo/1042472) |
-
-The mockups also use the [forest trail](https://pxhere.com/en/photo/715758) and example captures of a [leaf](https://pxhere.com/en/photo/837788), [ladybug](https://pxhere.com/en/photo/598693) and [red poppy](https://pxhere.com/en/photo/1410691).
+The [forest trail](https://pxhere.com/en/photo/715758) stands in for the live sensor feed in the viewfinder mockup. Its source page marks it [CC0](https://creativecommons.org/publicdomain/zero/1.0/).

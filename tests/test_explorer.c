@@ -16,7 +16,7 @@ static void test_state_checksum_and_corruption(void) {
     assert(st.photo_res == FC_RES_NATIVE_VGA);
 
     /* Corrupt a single byte and confirm checksum rejects it */
-    st.dex_caught_mask ^= 0x01u;
+    st.dex_caught_bits[0] ^= 0x01u;
     assert(!fc_state_validate(&st));
 }
 
@@ -35,7 +35,8 @@ static void test_owner_name_and_config_txt(void) {
         "games = HIDDEN_HOLD\n"
         "photo_res = CLEAN_2X\n"
         "sound = SILENT\n"
-        "look = WARM_FILM\n"
+        "look = SUNNY_FILM\n"
+        "frame = BOTANICAL\n"
         "film_roll_limit = 18\n";
 
     fc_state_apply_config_txt(&st, cfg);
@@ -45,7 +46,8 @@ static void test_owner_name_and_config_txt(void) {
     assert(st.game_policy == FC_GAMES_HIDDEN_HOLD);
     assert(st.photo_res == FC_RES_CLEAN_2X);
     assert(st.sound_profile == FC_SOUND_SILENT);
-    assert(st.creative_look == FC_LOOK_WARM_FILM);
+    assert(st.creative_look == FC_LOOK_SUNNY_FILM);
+    assert(st.photo_frame == FC_FRAME_BOTANICAL);
     assert(st.film_roll_limit == 18);
 
     fc_state_format_boot_title(&st, title, sizeof(title));

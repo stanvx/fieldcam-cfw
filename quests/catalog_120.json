@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "description": "120-entry Field Dex master catalog (12 habitats x 10 single-object picture-book cards) for SD card /EXPLORER/CARDS/",
+  "style_prompt": "Warm children's First Words picture-book illustration, single clear centered object on a clean soft warm cream background, bold friendly outlines, bright natural colours, zero text, crisp readability at 64x64",
+  "habitats": [
+    { "id": "BACKYARD",   "items": ["LEAF","BUG","FLOWER","BARK","CLOUD","STICK","ROCK","GRASS","MOSS","ROOT"] },
+    { "id": "BUGS",       "items": ["ANT","BEE","SPIDER","SNAIL","WORM","BEETLE","MOTH","FLY","CRICKET","MANTIS"] },
+    { "id": "TREES",      "items": ["PINECONE","ACORN","FERN","SEED","BRANCH","TRUNK","PETAL","BUD","BERRY","MUSHROOM"] },
+    { "id": "SKY",        "items": ["SUN","MOON","RAINBOW","PUDDLE","DROP","SHADOW","WIND","FOG","SUNSET","STAR"] },
+    { "id": "INDOOR",     "items": ["TOY","WHEEL","BOOK","SHOE","SHINY","SOFT","LAMP","CLOCK","KEY","CUP"] },
+    { "id": "KITCHEN",    "items": ["APPLE","BANANA","SPOON","FORK","BOWL","BREAD","CHEESE","EGG","MUG","POT"] },
+    { "id": "LIVING",     "items": ["PILLOW","BLANKET","CHAIR","TABLE","RUG","PLANT","FRAME","REMOTE","BASKET","DOOR"] },
+    { "id": "TOYS",       "items": ["BLOCKS","CAR","TRAIN","BALL","DOLL","DINO","ROBOT","PUZZLE","CRAYON","DRUM"] },
+    { "id": "PARK",       "items": ["SWING","SLIDE","BENCH","PATH","BRIDGE","DUCK","DOG","BIRD","BIKE","KITE"] },
+    { "id": "BEACH",      "items": ["SHELL","SAND","WAVE","CRAB","BUCKET","SPADE","TOWEL","HAT","BOAT","GULL"] },
+    { "id": "VEHICLES",   "items": ["BUS","TRUCK","PLANE","HELI","SCOOTER","TRACTOR","DIGGER","VAN","SHIP","FIRETRUCK"] },
+    { "id": "SHAPES",     "items": ["CIRCLE","SQUARE","TRIANGLE","STRIPE","DOTS","SPIRAL","HEART","ARCH","ZIGZAG","TWINS"] }
+  ]
+}

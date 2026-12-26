@@ -22,6 +22,7 @@ void fc_state_init_default(fieldcam_state_t *st) {
     st->photo_res       = FC_RES_NATIVE_VGA;
     st->sound_profile   = FC_SOUND_SOFT;
     st->creative_look   = FC_LOOK_NATURAL;
+    st->photo_frame     = FC_FRAME_NONE;
     st->hud_enabled     = 1;
     st->film_roll_limit = 24;
     fc_state_seal(st);
@@ -48,7 +49,7 @@ bool fc_state_validate(const fieldcam_state_t *st) {
         return false;
     }
     if (st->photo_res >= FC_RES_COUNT || st->sound_profile >= FC_SOUND_COUNT ||
-        st->creative_look >= FC_LOOK_COUNT) {
+        st->creative_look >= FC_LOOK_COUNT || st->photo_frame >= FC_FRAME_COUNT) {
         return false;
     }
     if (st->active_target_idx >= FC_PACK_TARGETS) {
@@ -57,24 +58,24 @@ bool fc_state_validate(const fieldcam_state_t *st) {
     return st->checksum == fc_state_compute_checksum(st);
 }
 
-bool fc_state_is_dex_caught(const fieldcam_state_t *st, uint8_t dex_entry_id) {
+bool fc_state_is_dex_caught(const fieldcam_state_t *st, uint16_t dex_entry_id) {
     if (dex_entry_id >= FC_DEX_MAX_ITEMS) {
         return false;
     }
-    return (st->dex_caught_mask & (1u << dex_entry_id)) != 0;
+    return (st->dex_caught_bits[dex_entry_id >> 3u] & (uint8_t)(1u << (dex_entry_id & 7u))) != 0;
 }
 
-uint8_t fc_state_dex_caught_count(const fieldcam_state_t *st) {
-    uint8_t count = 0;
-    for (uint8_t i = 0; i < FC_DEX_MAX_ITEMS; ++i) {
-        if (st->dex_caught_mask & (1u << i)) {
+uint16_t fc_state_dex_caught_count(const fieldcam_state_t *st) {
+    uint16_t count = 0;
+    for (uint16_t i = 0; i < FC_DEX_MAX_ITEMS; ++i) {
+        if (fc_state_is_dex_caught(st, i)) {
             count++;
         }
     }
     return count;
 }
 
-fc_capture_result_t fc_state_record_capture(fieldcam_state_t *st, uint8_t dex_entry_id) {
+fc_capture_result_t fc_state_record_capture(fieldcam_state_t *st, uint16_t dex_entry_id) {
     if (st->camera_mode == FC_MODE_FILM_ROLL) {
         if (st->film_roll_count < st->film_roll_limit) {
             st->film_roll_count++;
@@ -86,9 +87,8 @@ fc_capture_result_t fc_state_record_capture(fieldcam_state_t *st, uint8_t dex_en
 
     st->total_photos_taken++;
     if (st->camera_mode == FC_MODE_EXPLORER && dex_entry_id < FC_DEX_MAX_ITEMS) {
-        uint32_t bit = 1u << dex_entry_id;
-        bool already_caught = (st->dex_caught_mask & bit) != 0;
-        st->dex_caught_mask |= bit;
+        bool already_caught = fc_state_is_dex_caught(st, dex_entry_id);
+        st->dex_caught_bits[dex_entry_id >> 3u] |= (uint8_t)(1u << (dex_entry_id & 7u));
         fc_state_seal(st);
         return already_caught ? FC_CAPTURE_UPGRADED_SHOT : FC_CAPTURE_NEW_DISCOVERY;
     }
@@ -98,7 +98,7 @@ fc_capture_result_t fc_state_record_capture(fieldcam_state_t *st, uint8_t dex_en
 }
 
 void fc_state_reset_dex(fieldcam_state_t *st) {
-    st->dex_caught_mask   = 0;
+    memset(st->dex_caught_bits, 0, sizeof(st->dex_caught_bits));
     st->active_target_idx = 0;
     fc_state_seal(st);
 }
@@ -204,6 +204,7 @@ void fc_state_apply_config_txt(fieldcam_state_t *st, const char *config_text) {
         } else if (str_eq(key, "MODE")) {
             if (str_eq(val, "EXPLORER")) st->camera_mode = FC_MODE_EXPLORER;
             else if (str_eq(val, "POINT_AND_SHOOT")) st->camera_mode = FC_MODE_POINT_AND_SHOOT;
+            else if (str_eq(val, "VIDEO")) st->camera_mode = FC_MODE_VIDEO;
             else if (str_eq(val, "FILM_ROLL")) st->camera_mode = FC_MODE_FILM_ROLL;
             else if (str_eq(val, "STOCK_MENU")) st->camera_mode = FC_MODE_STOCK_MENU;
         } else if (str_eq(key, "GAMES")) {
@@ -213,14 +214,25 @@ void fc_state_apply_config_txt(fieldcam_state_t *st, const char *config_text) {
         } else if (str_eq(key, "PHOTO_RES")) {
             if (str_eq(val, "NATIVE_VGA")) st->photo_res = FC_RES_NATIVE_VGA;
             else if (str_eq(val, "CLEAN_2X")) st->photo_res = FC_RES_CLEAN_2X;
+            else if (str_eq(val, "5MP") || str_eq(val, "UPSCALE_5M")) st->photo_res = FC_RES_UPSCALE_5M;
         } else if (str_eq(key, "SOUND")) {
             if (str_eq(val, "SOFT") || str_eq(val, "SOFT_SHUTTER")) st->sound_profile = FC_SOUND_SOFT;
             else if (str_eq(val, "SILENT")) st->sound_profile = FC_SOUND_SILENT;
             else if (str_eq(val, "STOCK")) st->sound_profile = FC_SOUND_STOCK;
-        } else if (str_eq(key, "LOOK")) {
+        } else if (str_eq(key, "LOOK") || str_eq(key, "STYLE")) {
             if (str_eq(val, "NATURAL")) st->creative_look = FC_LOOK_NATURAL;
-            else if (str_eq(val, "WARM_FILM")) st->creative_look = FC_LOOK_WARM_FILM;
-            else if (str_eq(val, "RETRO_BW")) st->creative_look = FC_LOOK_RETRO_BW;
+            else if (str_eq(val, "SUNNY_FILM") || str_eq(val, "WARM_FILM")) st->creative_look = FC_LOOK_SUNNY_FILM;
+            else if (str_eq(val, "COMIC_POP")) st->creative_look = FC_LOOK_COMIC_POP;
+            else if (str_eq(val, "GAME_BOY")) st->creative_look = FC_LOOK_GAME_BOY;
+            else if (str_eq(val, "NOIR_BW") || str_eq(val, "RETRO_BW")) st->creative_look = FC_LOOK_NOIR_BW;
+            else if (str_eq(val, "CYANOTYPE")) st->creative_look = FC_LOOK_CYANOTYPE;
+        } else if (str_eq(key, "FRAME")) {
+            if (str_eq(val, "NONE")) st->photo_frame = FC_FRAME_NONE;
+            else if (str_eq(val, "POLAROID")) st->photo_frame = FC_FRAME_POLAROID;
+            else if (str_eq(val, "FIELD_JOURNAL")) st->photo_frame = FC_FRAME_FIELD_JOURNAL;
+            else if (str_eq(val, "BOTANICAL")) st->photo_frame = FC_FRAME_BOTANICAL;
+            else if (str_eq(val, "SPACE_VISOR")) st->photo_frame = FC_FRAME_SPACE_VISOR;
+            else if (str_eq(val, "COMIC_STRIP")) st->photo_frame = FC_FRAME_COMIC_STRIP;
         } else if (str_eq(key, "FILM_ROLL_LIMIT")) {
             unsigned int lim = 0;
             for (size_t i = 0; val[i] >= '0' && val[i] <= '9'; ++i) {

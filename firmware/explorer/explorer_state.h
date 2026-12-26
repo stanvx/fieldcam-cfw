@@ -5,31 +5,33 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define FC_STATE_MAGIC    0x32574346u /* "FCW2" little-endian */
-#define FC_STATE_VERSION  2u
+#define FC_STATE_MAGIC    0x33574346u /* "FCW3" little-endian */
+#define FC_STATE_VERSION  3u
 #define FC_OWNER_MAX_LEN  12u
-#define FC_DEX_MAX_ITEMS  32u
+#define FC_DEX_MAX_ITEMS  256u
 #define FC_PACK_TARGETS   5u
 
 typedef enum {
     FC_MODE_EXPLORER        = 0, /* Instant viewfinder + Field Dex HUD */
-    FC_MODE_POINT_AND_SHOOT = 1, /* Instant clean viewfinder, zero HUD */
-    FC_MODE_FILM_ROLL       = 2, /* Screen-free 24-shot mystery roll */
-    FC_MODE_STOCK_MENU      = 3, /* Clean 4-icon illustrated menu on boot */
-    FC_MODE_COUNT           = 4
+    FC_MODE_POINT_AND_SHOOT = 1, /* Instant clean viewfinder (with Styles & Frames) */
+    FC_MODE_VIDEO           = 2, /* Native 640x480 @ 30fps video recorder */
+    FC_MODE_FILM_ROLL       = 3, /* Screen-free 24-shot mystery roll */
+    FC_MODE_STOCK_MENU      = 4, /* Clean 6-icon illustrated menu on boot */
+    FC_MODE_COUNT           = 5
 } fc_camera_mode_t;
 
 typedef enum {
-    FC_GAMES_HIDDEN_HOLD  = 0, /* Hidden from menu; 3s parent hold opens Games */
+    FC_GAMES_HIDDEN_HOLD  = 0, /* Separate from Field Dex; 3s parent hold opens Games */
     FC_GAMES_LOCKED_OFF   = 1, /* Disabled completely */
-    FC_GAMES_OPEN         = 2, /* Visible on menu */
+    FC_GAMES_OPEN         = 2, /* Visible in its own separate slot */
     FC_GAMES_POLICY_COUNT = 3
 } fc_game_policy_t;
 
 typedef enum {
-    FC_RES_NATIVE_VGA = 0, /* 640x480 crisp native sensor */
+    FC_RES_NATIVE_VGA = 0, /* 640x480 crisp native GC0310 sensor */
     FC_RES_CLEAN_2X   = 1, /* 1280x960 clean 2x */
-    FC_RES_COUNT      = 2
+    FC_RES_UPSCALE_5M = 2, /* 2560x1920 stock 5MP output */
+    FC_RES_COUNT      = 3
 } fc_photo_res_t;
 
 typedef enum {
@@ -39,17 +41,32 @@ typedef enum {
     FC_SOUND_COUNT  = 3
 } fc_sound_profile_t;
 
+/* 6 curated 30x-quality photo styles (inspired by godox_c100 real LUTs) */
 typedef enum {
-    FC_LOOK_NATURAL   = 0,
-    FC_LOOK_WARM_FILM = 1,
-    FC_LOOK_RETRO_BW  = 2,
-    FC_LOOK_COUNT     = 3
+    FC_LOOK_NATURAL    = 0, /* True-color GC0310 tuned */
+    FC_LOOK_SUNNY_FILM = 1, /* Warm golden Kodak-style afternoon */
+    FC_LOOK_COMIC_POP  = 2, /* Punchy storybook colors */
+    FC_LOOK_GAME_BOY   = 3, /* Classic 4-tone olive retro dither */
+    FC_LOOK_NOIR_BW    = 4, /* High-contrast black & white */
+    FC_LOOK_CYANOTYPE  = 5, /* Deep explorer blueprint blue */
+    FC_LOOK_COUNT      = 6
 } fc_creative_look_t;
 
+/* 6 curated 30x-quality photo frames (/EXPLORER/FRAMES/) */
 typedef enum {
-    FC_CAPTURE_PLAIN         = 0, /* Plain photo (Point & Shoot / Film Roll) */
-    FC_CAPTURE_NEW_DISCOVERY = 1, /* First time catching this Field Dex entry! */
-    FC_CAPTURE_UPGRADED_SHOT = 2  /* Replaced an existing Dex entry with a better shot */
+    FC_FRAME_NONE          = 0, /* Clean borderless keepsake photo */
+    FC_FRAME_POLAROID      = 1, /* Warm cream instant-film border */
+    FC_FRAME_FIELD_JOURNAL = 2, /* Brass rivets & compass notebook frame */
+    FC_FRAME_BOTANICAL     = 3, /* Storybook leaves & wildflowers */
+    FC_FRAME_SPACE_VISOR   = 4, /* Retro astronaut visor HUD */
+    FC_FRAME_COMIC_STRIP   = 5, /* Bold comic-book panel border */
+    FC_FRAME_COUNT         = 6
+} fc_photo_frame_t;
+
+typedef enum {
+    FC_CAPTURE_PLAIN         = 0,
+    FC_CAPTURE_NEW_DISCOVERY = 1,
+    FC_CAPTURE_UPGRADED_SHOT = 2
 } fc_capture_result_t;
 
 /* Fixed 512-byte atomic STATE.BIN layout (matches 512-byte flash/SD sector). */
@@ -61,21 +78,24 @@ typedef struct {
     /* Parent-customizable identity & mode settings (persisted across reboots) */
     char     owner_name[16];     /* NUL-terminated uppercase, max 12 chars */
     uint8_t  camera_mode;        /* fc_camera_mode_t */
-    uint8_t  game_policy;        /* fc_game_policy_t (decoupled from photo count!) */
+    uint8_t  game_policy;        /* fc_game_policy_t (separate & decoupled!) */
     uint8_t  photo_res;          /* fc_photo_res_t */
     uint8_t  sound_profile;      /* fc_sound_profile_t */
-    uint8_t  creative_look;      /* fc_creative_look_t */
+    uint8_t  creative_look;      /* fc_creative_look_t (6 styles) */
+    uint8_t  photo_frame;        /* fc_photo_frame_t (6 frames) */
     uint8_t  hud_enabled;        /* 1 = show Field Dex HUD in explorer mode */
     uint8_t  film_roll_limit;    /* default 24 */
     uint8_t  film_roll_count;    /* shots taken in current roll */
 
-    /* Field Dex collection state (Pokemon Snap style: collect & upgrade shots) */
+    /* Field Dex collection state (supports up to 256 discoveries on SD!) */
     uint8_t  active_pack_idx;
-    uint8_t  active_target_idx;  /* 0..4 within active habitat pack */
+    uint8_t  active_target_idx;  /* 0..4 within active page */
+    uint8_t  pad0;
     uint16_t total_photos_taken;
-    uint32_t dex_caught_mask;    /* 32-bit bitmask of discovered Field Dex entries */
+    uint16_t pad1;
+    uint8_t  dex_caught_bits[32]; /* 256-bit bitmask of discovered Field Dex entries */
 
-    uint8_t  reserved[468];
+    uint8_t  reserved[436];
     uint32_t checksum;           /* 32-bit additive sum of bytes [0..507] */
 } fieldcam_state_t;
 
@@ -87,9 +107,9 @@ void                fc_state_seal(fieldcam_state_t *st);
 bool                fc_state_validate(const fieldcam_state_t *st);
 
 /* Field Dex & Film Roll actions */
-fc_capture_result_t fc_state_record_capture(fieldcam_state_t *st, uint8_t dex_entry_id);
-bool                fc_state_is_dex_caught(const fieldcam_state_t *st, uint8_t dex_entry_id);
-uint8_t             fc_state_dex_caught_count(const fieldcam_state_t *st);
+fc_capture_result_t fc_state_record_capture(fieldcam_state_t *st, uint16_t dex_entry_id);
+bool                fc_state_is_dex_caught(const fieldcam_state_t *st, uint16_t dex_entry_id);
+uint16_t            fc_state_dex_caught_count(const fieldcam_state_t *st);
 void                fc_state_reset_dex(fieldcam_state_t *st);
 void                fc_state_reset_film_roll(fieldcam_state_t *st);
 
