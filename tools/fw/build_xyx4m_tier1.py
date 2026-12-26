@@ -35,15 +35,23 @@ SLOT_SPECS = {
     "frame_04":     (5,  "jpg",  640, 480),
     "frame_05":     (6,  "jpg",  640, 480),
     "games_bg":     (30, "jpg",  320, 240),
+    "beep_33":      (33, "wav",    0,   0),
     "tetris_bg":    (38, "jpg",  320, 240),
     "menu_overlay": (40, "nv21",  96,  96),
     "main_menu":    (41, "jpg",  320, 240),
     "shutter_wav":  (43, "wav",    0,   0),
+    "beep_44":      (44, "wav",    0,   0),
+    "beep_45":      (45, "wav",    0,   0),
+    "beep_46":      (46, "wav",    0,   0),
+    "beep_47":      (47, "wav",    0,   0),
+    "beep_48":      (48, "wav",    0,   0),
     "boot_splash":  (53, "jpg",  320, 240),
     "settings_bg":  (56, "jpg",  320, 240),
     "usb_screen":   (58, "jpg",  320, 240),
     "battery_low":  (59, "jpg",  320, 240),
 }
+for _fi in range(7, 30):
+    SLOT_SPECS[f"frame_{_fi - 1:02d}"] = (_fi, "jpg", 640, 480)
 
 
 def load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -94,7 +102,7 @@ def verify_jpeg_hw_compat(raw: bytes, exp_w: int, exp_h: int) -> None:
 
 def encode_baseline_420(img: Image.Image, w: int, h: int, max_bytes: int) -> bytes:
     rgb = img.convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
-    for q in (90, 86, 82, 78, 74, 70, 65, 60, 55, 50, 45, 40, 35, 30):
+    for q in (90, 86, 82, 78, 74, 70, 65, 60, 55, 50, 45, 40, 35, 30, 25, 20, 15, 10):
         buf = io.BytesIO()
         rgb.save(buf, format="JPEG", quality=q, subsampling="4:2:0", progressive=False, optimize=True)
         raw = buf.getvalue()
@@ -102,6 +110,46 @@ def encode_baseline_420(img: Image.Image, w: int, h: int, max_bytes: int) -> byt
             verify_jpeg_hw_compat(raw, w, h)
             return raw
     raise RuntimeError(f"Could not fit {w}x{h} JPEG within {max_bytes} bytes")
+
+
+def resample_wav_to_slot(src_wav: bytes, target_rate: int, max_bytes: int) -> bytes:
+    """Linearly resample 16-bit mono PCM WAV to target_rate and fit within max_bytes."""
+    if src_wav[:4] != b"RIFF" or src_wav[8:12] != b"WAVE":
+        raise RuntimeError("Invalid source WAV")
+    src_rate = struct.unpack_from("<I", src_wav, 24)[0]
+    pos = 12
+    pcm = b""
+    while pos + 8 <= len(src_wav):
+        cid = src_wav[pos : pos + 4]
+        csz = struct.unpack_from("<I", src_wav, pos + 4)[0]
+        if cid == b"data":
+            pcm = src_wav[pos + 8 : pos + 8 + csz]
+            break
+        pos += 8 + csz
+    samples = struct.unpack(f"<{len(pcm) // 2}h", pcm)
+    if target_rate <= 0:
+        target_rate = src_rate
+    out_n = max(1, int(len(samples) * target_rate / src_rate))
+    max_n = (max_bytes - 44) // 2
+    if out_n > max_n:
+        out_n = max(1, max_n)
+    out_s = []
+    for i in range(out_n):
+        f = i * (len(samples) - 1) / max(1, out_n - 1)
+        idx = int(f)
+        frac = f - idx
+        s0 = samples[idx]
+        s1 = samples[min(idx + 1, len(samples) - 1)]
+        out_s.append(int(s0 + (s1 - s0) * frac))
+    out_pcm = struct.pack(f"<{len(out_s)}h", *out_s)
+    byte_rate = target_rate * 2
+    hdr = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF", 36 + len(out_pcm), b"WAVE",
+        b"fmt ", 16, 1, 1, target_rate, byte_rate, 2, 16,
+        b"data", len(out_pcm),
+    )
+    return hdr + out_pcm
 
 
 def encode_nv21_gold_focus_ring() -> tuple[bytes, Image.Image]:
@@ -267,32 +315,51 @@ def main(argv: list[str] | None = None) -> int:
         idx, kind, w, h = SLOT_SPECS[name]
         off, slot_sz = table_slots[idx]
         if kind == "jpg":
-            img_map = {
-                "boot_splash": lambda: Image.open(require_file(args.screens_dir / "boot_splash.png")).convert("RGB"),
-                "usb_screen":  lambda: Image.open(require_file(args.screens_dir / "usb_connected.png")).convert("RGB"),
-                "battery_low": lambda: Image.open(require_file(args.screens_dir / "battery_low.png")).convert("RGB"),
-                "main_menu":   lambda: render_main_menu_aligned(args.menu_dir),
-                "music_bg":    lambda: render_music_bg(args.menu_dir),
-                "settings_bg": render_settings_bg,
-                "games_bg":    render_games_bg,
-                "tetris_bg":   render_tetris_bg,
-                "frame_01":    lambda: render_frame_640(args.frames_dir / "01_polaroid.png"),
-                "frame_02":    lambda: render_frame_640(args.frames_dir / "02_field_journal.png"),
-                "frame_03":    lambda: render_frame_640(args.frames_dir / "03_botanical.png"),
-                "frame_04":    lambda: render_frame_640(args.frames_dir / "04_space_visor.png"),
-                "frame_05":    lambda: render_frame_640(args.frames_dir / "05_comic_strip.png"),
-            }
-            payload = encode_baseline_420(img_map[name](), w, h, slot_sz)
-            (args.preview_dir / f"{name}.jpg").write_bytes(payload)
+            studio_frames = [
+                "01_polaroid.png",
+                "02_field_journal.png",
+                "03_botanical.png",
+                "04_space_visor.png",
+                "05_comic_strip.png",
+            ]
+            if name.startswith("frame_"):
+                fnum = int(name.split("_")[1]) - 1
+                img_obj = render_frame_640(args.frames_dir / studio_frames[fnum % len(studio_frames)])
+            else:
+                img_map = {
+                    "boot_splash": lambda: Image.open(require_file(args.screens_dir / "boot_splash.png")).convert("RGB"),
+                    "usb_screen":  lambda: Image.open(require_file(args.screens_dir / "usb_connected.png")).convert("RGB"),
+                    "battery_low": lambda: Image.open(require_file(args.screens_dir / "battery_low.png")).convert("RGB"),
+                    "main_menu":   lambda: render_main_menu_aligned(args.menu_dir),
+                    "music_bg":    lambda: render_music_bg(args.menu_dir),
+                    "settings_bg": render_settings_bg,
+                    "games_bg":    render_games_bg,
+                    "tetris_bg":   render_tetris_bg,
+                }
+                img_obj = img_map[name]()
+            payload = encode_baseline_420(img_obj, w, h, slot_sz)
+            if not name.startswith("frame_") or int(name.split("_")[1]) <= 5:
+                (args.preview_dir / f"{name}.jpg").write_bytes(payload)
         elif kind == "nv21":
             payload, ring_preview = encode_nv21_gold_focus_ring()
             if len(payload) != slot_sz:
                 raise RuntimeError(f"NV21 size mismatch: {len(payload)} != {slot_sz}")
             ring_preview.save(args.preview_dir / "focus_ring_overlay.png")
         elif kind == "wav":
-            payload = require_file(args.sounds_dir / "shutter_soft.wav").read_bytes()
+            wav_map = {
+                "shutter_wav": "shutter_soft.wav",
+                "beep_33":     "tick_wood.wav",
+                "beep_44":     "tick_wood.wav",
+                "beep_45":     "tick_wood.wav",
+                "beep_46":     "discovery_marimba.wav",
+                "beep_47":     "film_wind.wav",
+                "beep_48":     "discovery_marimba.wav",
+            }
+            src_wav = require_file(args.sounds_dir / wav_map[name]).read_bytes()
+            stock_rate = struct.unpack_from("<I", stock, off + 24)[0]
+            payload = resample_wav_to_slot(src_wav, stock_rate, slot_sz)
             if payload[:4] != b"RIFF" or payload[8:12] != b"WAVE":
-                raise RuntimeError("Invalid shutter WAV header")
+                raise RuntimeError("Invalid WAV header")
             if len(payload) > slot_sz:
                 raise RuntimeError(f"WAV exceeds slot ({len(payload)} > {slot_sz})")
         else:

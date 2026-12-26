@@ -42,6 +42,16 @@ echo "==> [1/4] Compiling boot-safe XYX-4M host.bin (RAM 0x02015c28)"
   --defsym fw_stock_game2=0x0201a278 \
   --defsym fw_stock_game3=0x0201b2fc \
   --defsym fw_stock_game4=0x02017b5c \
+  --defsym fw_cam_sensor_init=0x02035ec4 \
+  --defsym fw_cam_preview_en=0x0202b9bc \
+  --defsym fw_cam_isp_start=0x02039130 \
+  --defsym fw_cam_get_live_frame=0x0201cac8 \
+  --defsym fw_cam_display_frame=0x0202f8f4 \
+  --defsym fw_cam_display_kick=0x020302fc \
+  --defsym fw_take_photo_sd=0x02007370 \
+  --defsym fw_take_photo_spi=0x02007514 \
+  --defsym fw_play_sound=0x02005cb8 \
+  --defsym fw_flip_lens=0x02042558 \
   -Map "$OUT/host.map" "$OUT/host.o"
 
 # Verify host has zero writable .data/.bss
@@ -64,10 +74,13 @@ echo "==> [2/4] Compiling self-relocating native EXPLORER.BIN"
   -c "$ROOT/firmware/xyx4m/explorer_app.c" -o "$OUT/explorer_app.o"
 "$TC/or1kle-elf-gcc" $CF -I"$ROOT/firmware/xyx4m/freestanding" -I"$ROOT/firmware/explorer" \
   -c "$ROOT/firmware/explorer/explorer_state.c" -o "$OUT/explorer_state.o"
+"$TC/or1kle-elf-gcc" $CF -I"$ROOT/firmware/xyx4m/freestanding" -I"$ROOT/firmware/color_engine" \
+  -c "$ROOT/firmware/color_engine/color_engine.c" -o "$OUT/color_engine.o"
 "$TC/or1kle-elf-gcc" $CF -c "$ROOT/firmware/xyx4m/freestanding/libc_shim.c" -o "$OUT/libc_shim.o"
 
 "$TC/or1kle-elf-ld" -q -o "$OUT/explorer.elf" -T "$ROOT/firmware/xyx4m/app.ld" --no-warn-rwx-segments \
-  -Map "$OUT/explorer.map" "$OUT/crt0_s.o" "$OUT/crt0_c.o" "$OUT/explorer_app.o" "$OUT/explorer_state.o" "$OUT/libc_shim.o"
+  -Map "$OUT/explorer.map" "$OUT/crt0_s.o" "$OUT/crt0_c.o" "$OUT/explorer_app.o" \
+  "$OUT/explorer_state.o" "$OUT/color_engine.o" "$OUT/libc_shim.o"
 
 python3 "$ROOT/tools/fw/mkexplorer.py" "$OUT/explorer.elf" "$OUT/EXPLORER.BIN"
 

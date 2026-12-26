@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 #define FC_XYX_SVC_MAGIC 0x46435859u /* 'FCXY' */
-#define FC_XYX_SVC_VER   1u
+#define FC_XYX_SVC_VER   2u
 
 /* Verified XYX-4M message queue event codes (fw_msg_recv & 0xFF) */
 #define XYX_EV_TICK       0x0Bu /* 11: periodic game tick */
@@ -76,6 +76,18 @@ typedef struct {
 
     /* Optional stock mini-games (Game 1..4) for parent-approved Arcade mode */
     void     (*stock_games[4])(void);
+
+    /* v2: Live camera sensor, real JPEG photo capture, lens flip, warm sound */
+    void     (*cam_sensor_init)(void);
+    void     (*cam_preview_en)(uint32_t enable);
+    void     (*cam_isp_start)(void);
+    void    *(*cam_get_live_frame)(void);
+    void     (*cam_display_frame)(void *frame);
+    void     (*cam_display_kick)(void);
+    void     (*take_photo_sd)(void);
+    void     (*take_photo_spi)(void);
+    void     (*play_sound)(uint32_t sound_id);
+    void     (*flip_lens)(void);
 } fc_xyx_svc_t;
 
 typedef void (*fc_explorer_entry_t)(const fc_xyx_svc_t *svc);

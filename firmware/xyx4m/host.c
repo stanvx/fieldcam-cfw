@@ -34,6 +34,16 @@ extern void     fw_stock_game1(void);
 extern void     fw_stock_game2(void);
 extern void     fw_stock_game3(void);
 extern void     fw_stock_game4(void);
+extern void     fw_cam_sensor_init(void);
+extern void     fw_cam_preview_en(uint32_t enable);
+extern void     fw_cam_isp_start(void);
+extern void    *fw_cam_get_live_frame(void);
+extern void     fw_cam_display_frame(void *frame);
+extern void     fw_cam_display_kick(void);
+extern void     fw_take_photo_sd(void);
+extern void     fw_take_photo_spi(void);
+extern void     fw_play_sound(uint32_t sound_id);
+extern void     fw_flip_lens(void);
 
 static void *get_sys_msg_queue(void)
 {
@@ -66,7 +76,17 @@ static const fc_xyx_svc_t g_svc = {
     fw_f_seek,
     fw_f_close,
     fw_f_size,
-    { fw_stock_game1, fw_stock_game2, fw_stock_game3, fw_stock_game4 }
+    { fw_stock_game1, fw_stock_game2, fw_stock_game3, fw_stock_game4 },
+    fw_cam_sensor_init,
+    fw_cam_preview_en,
+    fw_cam_isp_start,
+    fw_cam_get_live_frame,
+    fw_cam_display_frame,
+    fw_cam_display_kick,
+    fw_take_photo_sd,
+    fw_take_photo_spi,
+    fw_play_sound,
+    fw_flip_lens
 };
 
 void __attribute__((section(".text.entry"))) fc_host_entry(void)
