@@ -17,7 +17,7 @@ CF="-std=c99 -O2 -fno-pic -mhard-div -mhard-mul -ffreestanding -nostdlib -fno-ju
 
 make -C "$ROOT" check PYTHON="$ROOT/.venv/bin/python"
 
-echo "==> [1/4] Compiling XYX-4M host.bin (RAM 0x02015c28)"
+echo "==> [1/4] Compiling resident code (RAM 0x02047580)"
 "$TC/or1kle-elf-gcc" $CF -I"$ROOT/firmware/xyx4m" -c "$ROOT/firmware/xyx4m/host.c" -o "$OUT/host.o"
 "$TC/or1kle-elf-ld" -o "$OUT/host.elf" -T "$ROOT/firmware/xyx4m/host.ld" --no-warn-rwx-segments \
   --defsym fw_game_get_fb=0x02018130 \
@@ -41,10 +41,12 @@ echo "==> [1/4] Compiling XYX-4M host.bin (RAM 0x02015c28)"
   --defsym fw_f_seek=0x0205450c \
   --defsym fw_f_close=0x020543a4 \
   --defsym fw_f_size=0x02054808 \
-  --defsym fw_stock_game1=0x02016bac \
-  --defsym fw_stock_game2=0x0201a278 \
-  --defsym fw_stock_game3=0x0201b2fc \
-  --defsym fw_stock_game4=0x02017b5c \
+  --defsym fw_flash_read=0x02032bd4 \
+  --defsym fw_game_snake=0x020164a8 \
+  --defsym fw_game_sokoban=0x02016bac \
+  --defsym fw_game_maze=0x0201a278 \
+  --defsym fw_game_planes=0x0201b2fc \
+  --defsym fw_game_tetris=0x02017b5c \
   --defsym fw_cam_sensor_init=0x02035ec4 \
   --defsym fw_cam_preview_en=0x0202b9bc \
   --defsym fw_cam_isp_start=0x02039130 \
@@ -57,18 +59,13 @@ echo "==> [1/4] Compiling XYX-4M host.bin (RAM 0x02015c28)"
   --defsym fw_flip_lens=0x02042558 \
   -Map "$OUT/host.map" "$OUT/host.o"
 
-# Verify host has zero writable .data/.bss
-if "$TC/or1kle-elf-readelf" -S "$OUT/host.elf" | grep -E ' \.(data|bss|sdata|sbss) ' | awk '$6 != "00000000"' | grep -q .; then
-  echo "error: host.elf has writable .data/.bss" >&2
+# The boot loader copies this region from flash, so zeroed .data works and .bss would not.
+if "$TC/or1kle-elf-readelf" -S "$OUT/host.elf" | grep -E ' \.(bss|sbss) ' | awk '$6 != "00000000"' | grep -q .; then
+  echo "error: host.elf has .bss" >&2
   exit 1
 fi
+"$TC/or1kle-elf-nm" --defined-only "$OUT/host.elf" > "$OUT/host.syms"
 "$TC/or1kle-elf-objcopy" -O binary "$OUT/host.elf" "$OUT/host.bin"
-HOST_SZ=$(stat -f%z "$OUT/host.bin")
-echo "    host.bin = $HOST_SZ bytes (budget 2448 B)"
-if [ "$HOST_SZ" -gt 2448 ]; then
-  echo "error: host.bin exceeds 2448 B Game 0 slot" >&2
-  exit 1
-fi
 
 echo "==> [2/4] Compiling self-relocating native ARCADE.BIN"
 "$TC/or1kle-elf-as" "$ROOT/firmware/xyx4m/crt0.S" -o "$OUT/crt0_s.o"
@@ -96,9 +93,9 @@ cd "$ROOT"
 "$ROOT/.venv/bin/python" "$ROOT/tools/fw/build_xyx4m_tier1.py" \
   --stock "$ROOT/firmware/dumps/xyx4m_stock_original.bin" \
   --out "$OUT/tier1_base.bin" --all
-python3 "$ROOT/tools/fw/build_xyx4m_tier2.py" \
+"$ROOT/.venv/bin/python" "$ROOT/tools/fw/build_xyx4m_tier2.py" \
   --tier1 "$OUT/tier1_base.bin" \
-  --host-bin "$OUT/host.bin" \
+  --host-bin "$OUT/host.bin" --host-syms "$OUT/host.syms" \
   --out "$ROOT/build/DestBin.bin"
 
 "$ROOT/.venv/bin/python" tools/fw/verify_xyx4m.py "$TC" "$OUT/crt0_s.o" "$OUT/crt0_c.o" $objects

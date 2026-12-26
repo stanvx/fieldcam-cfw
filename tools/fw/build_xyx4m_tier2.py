@@ -1,16 +1,8 @@
 #!/usr/bin/env python3
-"""Build FieldCam CFW Tier 2 (Studio Theme + ARCADE.BIN Host) for XYX-4M.
+"""Build FieldCam CFW Tier 2 for XYX-4M: camera on power-up and an eight-tile native Games carousel.
 
-Strictly preserves:
-  - Boot header & startup code  [0x000000, 0x017E28)  (includes DestBin.bin updater!)
-  - Resource table              [0x070A00, 0x070BE0)
-  - Internal photo store        [0x1E0000, 0x400000)
-
-Code patches (user-entered Game mode only, zero boot-path edits):
-  1. [0x017E28, 0x0187B8)  RAM 0x02015c28: ARCADE.BIN SD host (isolated Game 0)
-  2. 0x05E248              RAM 0x0205c048: Game slot 0 fn ptr -> 0x02015c28
-  3. 0x01B3D4              RAM 0x020191d4: Game menu enter -> launch Game 0 (ARCADE.BIN)
-  4. 0x01B174              RAM 0x02018f74: Game (11) exit -> Main Menu (Mode 6)
+Every changed instruction is listed in code_patches() with the stock word it replaces. The SD updater
+runs before any of them, so a stock DestBin.bin on the card can still restore the camera.
 """
 from __future__ import annotations
 
@@ -20,124 +12,160 @@ import struct
 import sys
 from pathlib import Path
 
+import build_xyx4m_tier1 as art
+import patch_manifest
+
+ROOT = Path(__file__).resolve().parents[2]
 RAM_BASE = 0x02000000
-FILE_BASE = 0x002200
+FILE_BASE = 0x2200
+HOST_RAM = 0x02047580
+HOST_LEN = 0x02047C5C - HOST_RAM  # one stock function with no caller
+TILE_COUNT = 8
+TILE_BYTES = 120 * 120 * 3 // 2
+TAIL_SLOTS = (0, 30, 56)          # music, games and settings backgrounds
 
-HOST_RAM = 0x02015C28
-HOST_FILE = HOST_RAM - RAM_BASE + FILE_BASE  # 0x017E28
-HOST_MAX_LEN = 0x020165B8 - HOST_RAM         # 2448 bytes
+SETTINGS_SECTOR_FILE = 0x1E0000
+SETTINGS_VIDEO_OPT = 14
+SETTINGS_PHOTO_OPT = 26
+VAL_VIDEO_VGA = 0x81000095        # 640x480
+VAL_PHOTO_1M = 0x810000A2         # 1280x960
 
-GAME0_PTR_FILE = 0x0205C048 - RAM_BASE + FILE_BASE      # 0x05E248
-GAMEMENU_ENTER_RAM = 0x020191D4
-GAMEMENU_ENTER_FILE = GAMEMENU_ENTER_RAM - RAM_BASE + FILE_BASE  # 0x01B3D4
-GAME_EXIT_MODE_FILE = 0x02018F74 - RAM_BASE + FILE_BASE          # 0x01B174
-
-MENU_OK_FILE = 0x0206C690 - RAM_BASE + FILE_BASE
 PROTECTED_RANGES = [
-    (0x000000, 0x017E28, "boot header, startup code, and DestBin.bin SD updater"),
+    (0x000000, 0x0026E4, "boot header, start-up and board init"),
+    (0x017434, 0x017854, "SD updater"),
+    (0x017E28, 0x01B3D4, "original game code and game mode"),
+    (0x05E248, 0x05E25C, "stock game table"),
     (0x06E838, 0x06E8A8, "native main menu and input callbacks"),
     (0x070A00, 0x070BE0, "resource table"),
-    (0x1E0000, 0x400000, "internal photo store"),
+    (0x113B17, 0x12E0F7, "stock Games tiles"),
+    (0x1E0200, 0x400000, "internal photo store"),
 ]
 
 
-def enc_movhi(rd: int, imm16: int) -> int:
-    return (0x06 << 26) | ((rd & 0x1F) << 21) | (imm16 & 0xFFFF)
+def at(ram: int) -> int:
+    return (ram & 0xFFFFFF) + FILE_BASE
 
 
-def enc_ori(rd: int, ra: int, imm16: int) -> int:
-    return (0x2A << 26) | ((rd & 0x1F) << 21) | ((ra & 0x1F) << 16) | (imm16 & 0xFFFF)
+def movhi(rd, value): return 0x18000000 | rd << 21 | value >> 16
+def ori(rd, ra, value): return 0xA8000000 | rd << 21 | ra << 16 | value & 0xFFFF
+def branch(op, pc, target): return op << 26 | ((target & 0xFFFFFF) - (pc & 0xFFFFFF)) >> 2 & 0x03FFFFFF
 
 
-def enc_addi(rd: int, ra: int, imm16: int) -> int:
-    return (0x27 << 26) | ((rd & 0x1F) << 21) | ((ra & 0x1F) << 16) | (imm16 & 0xFFFF)
+J, JAL, BF = 0, 1, 4
 
 
-def enc_sw(ra: int, rb: int, simm16: int) -> int:
-    u = simm16 & 0xFFFF
-    hi = (u >> 11) & 0x1F
-    lo = u & 0x7FF
-    return (0x35 << 26) | (hi << 21) | ((ra & 0x1F) << 16) | ((rb & 0x1F) << 11) | lo
-
-
-def enc_j(pc: int, target: int) -> int:
-    rel = ((target - pc) >> 2) & 0x03FFFFFF
-    return (0x00 << 26) | rel
-
-
-def build_gamemenu_trampoline() -> bytes:
-    """8-instruction tail-call trampoline at 0x020191d4 (Game menu enter):
-    *(uint32_t *)0x02075f30 = 0x02015c28;  // select fc_host_entry
-    fw_mode_request(11, 0);                // tail-jump to 0x02006c28 (Mode 11 Game)
-    """
-    pc = GAMEMENU_ENTER_RAM
-    insns = [
-        enc_movhi(3, 0x0207),            # r3 = 0x02070000
-        enc_ori(3, 3, 0x5F30),           # r3 = 0x02075f30 (&game_fn_ptr)
-        enc_movhi(4, 0x0201),            # r4 = 0x02010000
-        enc_ori(4, 4, 0x5C28),           # r4 = 0x02015c28 (fc_host_entry)
-        enc_sw(3, 4, 0),                 # *r3 = r4
-        enc_addi(3, 0, 11),              # r3 = 11 (XYX_MODE_GAME)
-        enc_addi(4, 0, 0),               # r4 = 0
-        enc_j(pc + 7 * 4, 0x02006C28),   # tail-call fw_mode_request(11, 0)
+def code_patches(sym: dict[str, int]) -> list[tuple[int, int, int]]:
+    """(RAM offset, stock word, new word)."""
+    out = [
+        (0x004E4, 0x9C600006, 0x9C600003),  # first mode: main menu -> camera
+        (0x03224, 0xA8A30097, 0xA8A30095),  # factory default video: 640x480
+        (0x0324C, 0xA8E300A0, 0xA8E300A2),  # factory default photo: 1280x960
     ]
-    return b"".join(struct.pack("<I", w) for w in insns)
+
+    def immediate(pc, stock, value):
+        out.append((pc, stock, stock & 0xFFFF0000 | value & 0xFFFF))
+
+    # Tile pointers move from five words of .bss to our eight.
+    tiles = sym["fc_tiles"]
+    for hi, lo, reg in [(0x19350, 0x19358, 7), (0x19450, 0x19458, 3), (0x194C0, 0x194C8, 11),
+                        (0x19558, 0x19564, 11), (0x196E4, 0x196E8, 3)]:
+        out += [(hi, movhi(reg, 0x02070000), movhi(reg, tiles)), (lo, ori(reg, reg, 0x2804), ori(reg, reg, tiles))]
+    last = TILE_COUNT - 1
+    immediate(0x19428, 0xBC4B0003, last - 1)           # slide right: wrap after the last tile
+    immediate(0x19440, 0x9C400004, last)               # slide left: wrap to the last tile
+    immediate(0x1970C, 0xBC220014, 4 * TILE_COUNT)     # leave: free every tile
+    immediate(0x19C14, 0x9C400004, last)               # Left key
+    immediate(0x19CC8, 0xBC440003, last - 1)           # Right key
+    # Slide: load the incoming tile. The stock reload path is replaced.
+    out += [(0x1946C, movhi(3, 0x02070000), ori(3, 2, 0)),
+            (0x19470, movhi(4, 0x02070000), branch(JAL, 0x19470, sym["fc_tile_load"])),
+            (0x19474, ori(3, 3, 0x2802), branch(J, 0x19474, 0x194C0))]
+    # Enter: two tiles, or the stock out-of-memory exit.
+    out += [(0x1984C, 0x9C60001F, branch(JAL, 0x1984C, sym["fc_tiles_enter"])),
+            (0x19850, branch(JAL, 0x19850, 0x181EC), 0xBC0B0000),
+            (0x19854, movhi(3, 0x02070000), branch(BF, 0x19854, 0x199C4)),
+            (0x19858, 0xBC0B0000, branch(J, 0x19858, 0x19888))]
+    # OK: copy eight functions to the stack, then let fc_launch apply the games lock.
+    immediate(0x19B44, 0x9C21FFDC, -48)
+    immediate(0x19B58, 0x9CA00014, 4 * TILE_COUNT)
+    immediate(0x19BAC, 0x9C210024, 48)
+    games = sym["fc_games"]
+    out += [(0x19B48, movhi(4, 0x02050000), movhi(4, games)), (0x19B54, ori(4, 4, 0xC048), ori(4, 4, games)),
+            (0x19BA8, branch(JAL, 0x19BA8, 0x06C28), branch(JAL, 0x19BA8, sym["fc_launch"]))]
+    return out
+
+
+def patch_settings_sector(out: bytearray) -> None:
+    """Update the persisted 512-byte settings sector and its checksum."""
+    words = list(struct.unpack_from("<128I", out, SETTINGS_SECTOR_FILE))
+    total = lambda: sum(words[:127]) & 0xFFFFFFFF or 0xAA55AA55
+    if words[127] != total():
+        sys.exit(f"Unexpected settings checksum: {words[127]:#010x} != {total():#010x}")
+    words[SETTINGS_VIDEO_OPT] = VAL_VIDEO_VGA
+    words[SETTINGS_PHOTO_OPT] = VAL_PHOTO_1M
+    words[127] = total()
+    struct.pack_into("<128I", out, SETTINGS_SECTOR_FILE, *words)
+
+
+def read_symbols(path: Path) -> dict[str, int]:
+    return {name: int(value, 16) for value, _, name in (l.split() for l in path.read_text().splitlines())}
+
+
+def tile_offsets(host: bytes, sym: dict[str, int], image: bytes) -> list[int]:
+    """Read the resident code's own table and prove each new tile lands after a picture ends."""
+    offsets = struct.unpack_from(f"<{TILE_COUNT}I", host, sym["fc_tile_flash"] - HOST_RAM)
+    table = patch_manifest.parse_xyx4m_resource_table(image)
+    for offset, slot in zip(offsets, TAIL_SLOTS):
+        start, size = table[slot]
+        end = image.find(b"\xff\xd9", start) + 2
+        if not start < end <= offset or offset + TILE_BYTES != start + size:
+            sys.exit(f"Tile at {offset:#x} does not fit the tail of slot {slot} (picture ends {end:#x})")
+    stock = table[31][0]
+    if list(offsets[3:]) != [stock + i * TILE_BYTES for i in range(5)]:
+        sys.exit("Stock tile offsets do not match resource slot 31")
+    return list(offsets[:3])
+
+
+def apply(base: bytes, host: bytes, sym: dict[str, int], tiles: list[bytes]) -> bytes:
+    if len(base) != 0x400000 or len(host) > HOST_LEN:
+        sys.exit("Unexpected image or resident code size")
+    out = bytearray(base)
+    out[at(HOST_RAM) : at(HOST_RAM) + len(host)] = host
+    for ram, stock, new in code_patches(sym):
+        actual = struct.unpack_from("<I", base, at(ram))[0]
+        if actual != stock:
+            sys.exit(f"Unexpected word at {ram:#07x}: {actual:#010x}, expected {stock:#010x}")
+        struct.pack_into("<I", out, at(ram), new)
+    for offset, tile in zip(tile_offsets(host, sym, base), tiles, strict=True):
+        out[offset : offset + TILE_BYTES] = tile
+    patch_settings_sector(out)
+    for lo, hi, what in PROTECTED_RANGES:
+        if out[lo:hi] != base[lo:hi]:
+            sys.exit(f"Refusing to change protected range [{lo:#x}, {hi:#x}): {what}")
+    return bytes(out)
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--tier1", required=True, help="Input Tier 1 DestBin.bin (Studio Theme)")
-    ap.add_argument("--host-bin", required=True, help="Compiled OR1K-LE host.bin")
-    ap.add_argument("--out", required=True, help="Output Tier 2 DestBin.bin")
-    args = ap.parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tier1", type=Path, required=True, help="Path to tier1_base.bin")
+    parser.add_argument("--host-bin", type=Path, required=True)
+    parser.add_argument("--host-syms", type=Path, required=True, help="nm output for host.elf")
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
 
-    base = Path(args.tier1).read_bytes()
-    if len(base) != 4 * 1024 * 1024:
-        sys.exit(f"Expected 4 MiB Tier 1 image, got {len(base)} B")
+    tiles = art.games_tiles(ROOT / "assets")
+    host = args.host_bin.read_bytes()
+    image = apply(args.tier1.read_bytes(), host, read_symbols(args.host_syms), tiles)
+    args.out.write_bytes(image)
 
-    host = Path(args.host_bin).read_bytes()
-    if len(host) == 0 or len(host) > HOST_MAX_LEN:
-        sys.exit(f"host.bin size {len(host)} B exceeds isolated Game 0 slot ({HOST_MAX_LEN} B)")
-
-    if hashlib.sha256(base[:0x70be0]).hexdigest() != "85399e2e31c277618dea3750cc2d9540a68a775a4db84b48271532090a84de94":
-        sys.exit("Code or table differs from the supported XYX-4M revision")
-    if b"ARCADE.BIN\0" not in host or struct.unpack_from("<II", base, MENU_OK_FILE - 4) != (27, 0x020137E4):
-        sys.exit("Missing Arcade loader or mismatched native OK handler")
-    out = bytearray(base)
-
-    # 1. Verify expected stock words before patching
-    old_ptr = struct.unpack_from("<I", out, GAME0_PTR_FILE)[0]
-    if old_ptr != 0x020164A8:
-        sys.exit(f"Unexpected Game 0 ptr @ {GAME0_PTR_FILE:#x}: {old_ptr:#010x} (expected 0x020164a8)")
-
-    old_exit = struct.unpack_from("<I", out, GAME_EXIT_MODE_FILE)[0]
-    if old_exit != 0x9C600007:  # l.addi r3, r0, 7
-        sys.exit(f"Unexpected Game exit insn @ {GAME_EXIT_MODE_FILE:#x}: {old_exit:#010x}")
-
-    # 2. Apply surgical Tier 2 patches
-    out[HOST_FILE : HOST_FILE + len(host)] = host
-    struct.pack_into("<I", out, GAME0_PTR_FILE, HOST_RAM)
-
-    tramp = build_gamemenu_trampoline()
-    out[GAMEMENU_ENTER_FILE : GAMEMENU_ENTER_FILE + len(tramp)] = tramp
-
-    # Return directly to Main Menu (Mode 6) when Arcade exits
-    struct.pack_into("<I", out, GAME_EXIT_MODE_FILE, 0x9C600006)  # l.addi r3, r0, 6
-
-    # 3. Hard fence verification against base Tier 1 image
-    for lo, hi, desc in PROTECTED_RANGES:
-        if out[lo:hi] != base[lo:hi]:
-            sys.exit(f"FENCE VIOLATION: protected range [{lo:#x}, {hi:#x}) ({desc}) was modified!")
-
-    Path(args.out).write_bytes(out)
-    sha = hashlib.sha256(out).hexdigest()
-    print(f"Tier 2 DestBin.bin written: {args.out}")
-    print(f"  host.bin: {len(host)} / {HOST_MAX_LEN} B @ RAM {HOST_RAM:#010x}")
-    print(f"  trampoline: {len(tramp)} B @ RAM {GAMEMENU_ENTER_RAM:#010x}")
-    print(f"  exit mode: 7 -> 6 (Main Menu)")
-    print(f"  Protected ranges verified untouched (0 boot/updater/photo-store bytes changed)")
-    print(f"  SHA-256: {sha}")
-    print("  WARNING: Image contains your dump's internal photo store [0x1E0000..0x400000). Never share DestBin.bin.")
+    sheet = art.Image.new("RGB", (120 * TILE_COUNT, 120))
+    stock = image[0x113B17 : 0x113B17 + 5 * TILE_BYTES]
+    for i, tile in enumerate(tiles + [stock[k * TILE_BYTES :][:TILE_BYTES] for k in range(5)]):
+        sheet.paste(art.decode_nv21_tile_rgb(tile), (120 * i, 0))
+    sheet.save(args.out.parent / "xyx4m_tier1_preview/games_carousel.png")
+    print(f"Tier 2 image: {args.out}, SHA-256 {hashlib.sha256(image).hexdigest()}")
+    print(f"  resident code {len(host)} / {HOST_LEN} B, {TILE_COUNT} Games tiles, camera on power-up")
+    print("  PRIVATE: contains this camera's internal photos. Never share or upload it.")
 
 
 if __name__ == "__main__":

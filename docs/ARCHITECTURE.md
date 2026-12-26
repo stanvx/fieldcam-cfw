@@ -10,7 +10,7 @@ FieldCam CFW refactors kids'-camera firmware modding into a **generic, board-pro
 | --- | --- | --- | --- |
 | **Tier 0: Zero-Flash & Studio** | `tools/device/probe.py`, `tools/assets/`, `tools/quests/`, `studio/studio.html`, SD `/EXPLORER/` + `/MP3/` | **Zero** | Interactive 320×240 simulator to test UX & Parent Settings before flashing, compiled `ASSETS.PAK` & `QUESTS.TXT`, curated MP3 folder, verified two-pass USB flash backup |
 | **Tier 1: Asset & Safe-Config Patches** | SFAT asset swaps + verified config patches (`DestBin.bin`) | **Low** (SD reversible; CH341A fallback) | Custom boot splash, muted shrill key beeps + soft shutter audio, native 640×480 capture default (kills fake 5MP/40MP upscaling), tuned GC0310 I2C init table |
-| **Tier 2: Native OR1K-LE `Explorer` Engine** | Ported `hxsdk` game-slot host + `firmware/explorer/` (`EXPLORER.BIN`) + direct-to-viewfinder boot + Parent Settings | **Medium** (requires Ghidra symbol map per board) | Instant-on customizable modes (`EXPLORER`, `POINT_AND_SHOOT`, `FILM_ROLL`, `STOCK_MENU`), on-device kid-name & mode settings, non-destructive HUD, 2s `64×64` Peek Card, instant 2×3 Quest Board (`80×60` `.THM`), smart Game Gatekeeper |
+| **Tier 2: Native OR1K-LE `Explorer` Engine** | Ported `hxsdk` game-slot host + `firmware/explorer/` (`ARCADE.BIN`) + direct-to-viewfinder boot + Parent Settings | **Medium** (requires Ghidra symbol map per board) | Instant-on customizable modes (`EXPLORER`, `POINT_AND_SHOOT`, `FILM_ROLL`, `STOCK_MENU`), on-device kid-name & mode settings, non-destructive HUD, 2s `64×64` Peek Card, instant 2×3 Quest Board (`80×60` `.THM`), smart Game Gatekeeper |
 
 ## 2. Runtime & Parent Settings Customization (No Recompile Needed)
 

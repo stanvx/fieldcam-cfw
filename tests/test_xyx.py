@@ -78,7 +78,7 @@ class DeviceUITest(unittest.TestCase):
             for file in sd.glob("*.nv21"):
                 self.assertEqual(file.stat().st_size, 115200)
                 shutil.copy(file, BUILD)
-            screens = "home shoot frame dex peek found album record music tools lab settings week choose complete".split()
+            screens = "week dex choose peek found complete lab shoot frame tools album record locked settings".split()
             grid = Image.new("RGB", (984, 1240), (76, 80, 90))
             for i, name in enumerate(screens):
                 data = (sd / f"{name}.nv21").read_bytes()

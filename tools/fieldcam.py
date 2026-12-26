@@ -3,7 +3,7 @@
 
 Commands:
   probe        Read-only hardware & SD card inspection
-  check-trial  Check a no-updater SD bundle and decode optional camera samples
+  check-trial  Check the card after a flash and decode optional camera samples
   analyze      Inspect a 4 MiB AX329x/HX3302B firmware dump
   pack-cards   Compile picture-book/photo PNGs into Oklab SD .CRD cards
   journal      Export a printable Field Journal scrapbook from an SD card

@@ -1,6 +1,6 @@
 # FieldCam CFW
 
-**XYX-4M keeps the native camera, video, gallery, settings and music.** The [specification and acceptance checks](docs/XYX-TRIAL.md) separate the SD app from the private firmware candidate. Only Arcade opens the extra tools. The physical device still needs testing. Keep the updater off the trial card.
+**XYX-4M keeps the native camera, video, gallery, settings and music.** It powers on straight to the camera. Field Dex, Colour Lab and Studio join the five original games in the Games carousel. The [specification](docs/XYX-TRIAL.md) covers the build, the flash and the checks on the camera.
 
 **Field Dex** offers five optional pictures each week. [Browse all 120](docs/XYX-TRIAL.md#field-dex) across twelve habitats at any time. Weekly stars reset on Monday. Lifetime finds and photos stay on the SD card.
 
@@ -15,7 +15,7 @@
 
 ## Status
 
-The images above are earlier design mockups. The release candidate places Field Dex inside Arcade. Run the tests to generate a screen sheet from the app renderer.
+The images above are earlier design mockups. Field Dex now lives in the Games carousel. Run the tests to generate a screen sheet from the app renderer.
 
 | Layer | Status | What It Does |
 | --- | --- | --- |
@@ -23,8 +23,8 @@ The images above are earlier design mockups. The release candidate places Field 
 | **Tier 1: Complete Studio Theme (`DestBin.bin`)** | Updated native icons await device tests | Asset-only resource swap (0 code/header/table bytes changed in the image): studio Boot Splash, 6-icon pixel-aligned Enamel Main Menu, glowing NV21 gold focus ring, USB Connected, Low Battery, Settings, Music, Play/Tetris backdrops, 5 transparent-center 640×480 Photo Frames, and warm 16 kHz acoustic shutter WAV. *(Requires Pillow; see brick & privacy notice below.)* |
 | **Field Journal Exporter** (`tools/journal/`) | **Working today on stock & CFW SD cards** | 100% read-only offline Python stdlib exporter generating a print-ready A4/Letter scrapbook & fridge sticker sheet from `/PHOTO/` or `/QUESTS/` + `DEX.BIN` or older `STATE.BIN` |
 | **Interactive 320×240 Studio** (`build/studio.html`) | **Working today in any browser** | Test-drive the 6-mode menu, Field Dex, 6 Photo Styles, 5 transparent 30× Frames, missing-SD-card omission, Parent Settings, and live `/EXPLORER/CONFIG.TXT` generation |
-| **Native C99 application** | Host tests with a simulated board | Arcade includes Field Dex, Colour Lab, Classics, Studio, Hearts and Player. JPEG size defaults to 640×480 with optional 2× enlargement. |
-| **XYX-4M v4 host and SD app** | Cross-built, device tests pending | Only Games launches Arcade. The original menu OK callback is preserved. The other five modes run independently of the SD app. |
+| **Native C99 application** | Host tests with a simulated board | Field Dex, Colour Lab and Studio, with album, video and a parent lock inside Studio. JPEG size defaults to 640×480 with optional 2× enlargement. |
+| **XYX-4M firmware** (`build_tier2.sh`) | CPU-emulated, device tests pending | Camera on power-up and an eight-tile native Games carousel. All five original games stay. The other modes run without the SD app. |
 
 ## Quick Start (`fieldcam` CLI)
 

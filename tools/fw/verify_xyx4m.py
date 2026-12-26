@@ -27,7 +27,8 @@ def check(test, message):
 
 def relocate(binary, base):
     magic, n, count, done, length, bss, zero = struct.unpack_from("<7I", binary, 4)
-    check(magic == 0x4F4C4552 and n == length and not done and bss + zero == n
+    check(magic == 0x4F4C4552 and n == length and not done and bss + zero <= n
+          and n - bss - zero < 512 and not any(binary[bss + zero:n]) and len(binary) % 512 == 0
           and 52 <= n and n + 8 * count + 4 == len(binary) <= 0xc0000,
           "Bad app header")
     value = 2166136261
@@ -76,9 +77,6 @@ def verify_links(tc, objects):
                 at = next(i for i, pair in enumerate(zip(actual, expected)) if pair[0] != pair[1])
                 raise ValueError(f"SD relocation differs from ELF link at {base:#x} + {at:#x}")
             print(f"PASS  Self relocation matches fresh link at {base:#010x} ({len(actual)} bytes)")
-    symbols = subprocess.check_output([tc / "or1kle-elf-nm", OUT / "host.elf"], text=True)
-    check("02015c28 T fc_host_entry" in symbols and "fc_menu_ok" not in symbols,
-          "Expected Games-only loader")
 
 
 def verify_flash():
@@ -107,18 +105,26 @@ def verify_flash():
             check(index == 40 and size == 6*tile and payload == payload[:tile]*6,
                   "Expected a matching focus ring for each of the six menu positions")
         expected[offset:offset+size] = payload
+    # Everything else must be exactly the listed code patches, resident code and three Games tiles.
     host = (OUT / "host.bin").read_bytes()
-    check(b"ARCADE.BIN\0" in host and len(host) <= fw.HOST_MAX_LEN, "Invalid Arcade loader")
-    check(struct.unpack_from("<II", image, 0x6e88c) == (27, 0x020137e4),
-          "Native menu OK handler replaced")
-    check(struct.unpack_from("<4I", image, 0x5e24c) ==
-          (0x02016bac, 0x0201a278, 0x0201b2fc, 0x02017b5c), "Stock game table changed")
-    expected[0x17e28:0x17e28+len(host)] = host
-    expected[0x1b3d4:0x1b3f4] = fw.build_gamemenu_trampoline()
-    for offset, word in [(0x5e248, 0x02015c28), (0x1b174, 0x9c600006)]:
-        struct.pack_into("<I", expected, offset, word)
-    check(expected == image, "Change outside the resource slots and four Games patches")
-    print(f"PASS  4 MiB image, {len(art.SLOT_SPECS)} resource slots, updater and internal store unchanged")
+    sym = fw.read_symbols(OUT / "host.syms")
+    check(b"ARCADE.BIN\0" in host and len(host) <= fw.HOST_LEN, "Invalid resident code")
+    expected[fw.at(fw.HOST_RAM):fw.at(fw.HOST_RAM)+len(host)] = host
+    patches = fw.code_patches(sym)
+    for ram, old, new in patches:
+        check(struct.unpack_from("<I", stock, fw.at(ram))[0] == old, f"Stock word differs at {ram:#x}")
+        struct.pack_into("<I", expected, fw.at(ram), new)
+    for slot, tile in zip(fw.TAIL_SLOTS, art.games_tiles(ROOT / "assets"), strict=True):
+        offset, size = table[slot]
+        tail = offset + size - fw.TILE_BYTES
+        check(b"\xff\xd9" in image[offset:tail] and image[tail:offset+size] == tile,
+              f"Wrong Games tile in slot {slot}")
+    for lo, hi, what in fw.PROTECTED_RANGES:
+        check(image[lo:hi] == stock[lo:hi], f"Changed {what}")
+    fw.patch_settings_sector(expected)
+    check(expected == image, "Change outside the listed patches")
+    print(f"PASS  4 MiB image: {len(art.SLOT_SPECS)} resource slots, {len(patches)} code words, "
+          f"{len(host)} B resident code, original games, updater and photo store intact")
 
 
 def files_for_sd():
@@ -134,7 +140,7 @@ def files_for_sd():
     magic, version, packs = struct.unpack_from("<4sHH", quests)
     check(magic == b"WQST" and version == 2 and packs == 28 and len(quests) == 8+92*packs,
           "Quest header invalid")
-    names = ["SHOOT", "ALBUM", "QUEST", "MUSIC", "ARCADE", "LAB", "MONSTER"]
+    names = ["MONSTER"]
     ids = set()
     for i in range(packs):
         page = set()
@@ -191,7 +197,5 @@ if __name__ == "__main__":
     verify_links(Path(sys.argv[1]), sys.argv[2:])
     verify_flash()
     bundle = files_for_sd()
-    # Known v1/v2 Games loaders use the original name. Keep the flash bundle v4-only.
-    stage("sd_only", {**bundle, "EXPLORER.BIN": bundle["ARCADE.BIN"]})
     stage("sd_card", {**bundle, "DestBin.bin": BUILD / "DestBin.bin"})
     print("Offline checks only. Camera acceptance is still required.")

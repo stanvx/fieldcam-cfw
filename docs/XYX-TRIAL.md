@@ -1,44 +1,52 @@
-# XYX-4M native camera and Arcade specification
+# XYX-4M firmware specification
 
-Applies only to the captured XYX-4M / 0310+0310 / 3030-8 revision. The firmware candidate needs physical acceptance. No update runs as part of the build or the SD trial.
+Applies only to the captured XYX-4M / 0310+0310 / 3030-8 revision. Building never flashes anything.
 
-| Layer | Behaviour | Evidence required |
+| Layer | Behaviour | Evidence |
 | --- | --- | --- |
-| Everyday use | Original startup, 2×3 menu, button dispatcher, photo capture, video, gallery, settings and music. These five modes work independently of Arcade. | Verify all six mode numbers and zero app opens during dispatch. On the camera check each mode with and without the Arcade file. |
-| SD trial | The earlier Games-only v1/v2 loader opens EXPLORER.BIN. The new Games-only v4 loader opens ARCADE.BIN. The trial includes identical copies under both names. A factory camera without a loader ignores them. The experimental all-menu v3 host is unsupported. | Confirm both hashes and that there is no updater. The trial cannot replace a flashed menu or update native icons. |
-| Private firmware | The bottom-centre Games tile becomes Arcade. Slot 50 changes 25 native status images at their original sizes and offsets. The menu, focus ring, startup, backgrounds, sounds and five special frames are themed. The other 23 frame slots remain original. | Verify 22 resource slots, four Games code changes and exact equality everywhere else. Inspect the status icons on both lenses, recording, playback and charging. |
-| Arcade | Field Dex is first and selected on entry. Colour, Classics, Studio, Hearts and Player share the other tiles. Back returns to Arcade, then the original menu. | Check tap, hold, Back, missing artwork and failed saves separately. |
-| Privacy and rollback | The SD installation must preserve photos, videos, favourites and previous state. Keep rollback copies outside the app filenames. Never upload a dump or full updater. | Verify copies using SHA-256. The internal photo region in a full updater is from the original dump and can overwrite newer internal photos. |
+| Everyday use | Power-on opens the native camera. Back opens the original 2×3 menu. Camera, video, gallery, settings and music are the factory code with new artwork. Defaults are 1280×960 photos and 640×480 video. | The verifier rebuilds the image from stock and allows only listed changes. The smoke test dispatches all six menu positions with zero app opens. |
+| Games | The original carousel holds eight tiles: Field Dex, Colour Lab, Studio, Snake, Sokoban, Maze, Planes, Tetris. Left and Right slide and wrap. OK opens one and Back returns to the same tile. | The smoke test runs the patched carousel code: every slide, wrap, resume, exit and allocation failure. |
+| Resident code | 1.7 KB in one stock function that has no caller. It loads two tiles at a time (stock kept five in RAM), applies the parent lock and starts ARCADE.BIN. | `tools/fw/build_xyx4m_tier2.py` lists every changed word next to the stock word and refuses any mismatch. |
+| Artwork | 22 resource slots are themed at their original sizes and offsets. Three new Games tiles use the free tails of slots 0, 30 and 56. The five stock tiles are unchanged. | The verifier checks each picture, tile and protected range. |
+| Privacy | A dump or DestBin.bin holds the camera's internal photos. Never share or upload either. Flashing restores the internal photo store from the original dump. | Protected range 0x1E0200 to the end. |
 
-Native exposure, image processing, recording options, game-free usage, file removal and format controls retain factory behaviour. The 640×480 default, optional 1280×960 enlargement, preview effects, favourites and parent restrictions below apply inside Arcade. A Classic game occupies each of the four remaining factory slots. The loader occupies the original first game slot. The parent hold is a child deterrent, not authentication.
+ARCADE.BIN lives on the card. Without it, or with a damaged copy, the three new tiles return to Games and everything else works.
 
-## Build and inspect locally
+## Build and test
 
-Use Pillow in the project virtual environment and set `OR1KLE_PREFIX` to the installed OR1K-LE toolchain prefix if required. Run `make check PYTHON=.venv/bin/python` for the portable tests. The private build needs the original dump in `firmware/dumps/xyx4m_stock_original.bin`. An optional owner label stays in ignored local output.
+Use Pillow in the project virtual environment. Set `OR1KLE_PREFIX` if the toolchain is elsewhere. The private build needs the original dump in `firmware/dumps/xyx4m_stock_original.bin`.
 
 ```sh
 FIELDCAM_OWNER=SAM sh firmware/xyx4m/build_tier2.sh
-python3 tools/fieldcam.py check-trial --sd build/sd_only
 ```
 
-The cross-build runs the tests, checks the Games entry address and native menu dispatch, compares runtime relocation to two independent linker outputs, validates the resource slots and reconstructs every allowed flash change against stock. It checks the SD file copies and writes separate SHA-256 manifests. The CRC-free app trailer detects incomplete copies on the v4 host. This integrity check does not authenticate executable code. Use only your own trusted SD app.
+It runs `make check`, compiles and links, checks relocation against two independent links, rebuilds every allowed flash change against stock and stages `build/sd_card/` with a SHA-256 manifest.
 
-- `build/sd_only/` contains the app, cards, previews, clue packs and optional owner defaults. It excludes every updater.
-- `build/sd_card/` contains the v4 app and private 4 MiB updater, without the legacy app alias. **Keep this folder off the camera during testing.** A full flash can restore older internal photos over newer ones. A failed update can require an external programmer. Keep the original dump and an independent verified copy off the card.
-- `build/xyx-screen-test.png` shows actual C-rendered screens with synthetic frame buffers. The desktop Studio is a design and configuration preview. Its media screens are illustrative.
-- No recorded photo, video, music or saved progress is bundled. Existing valid state takes precedence over defaults. A legacy root STATE.BIN stays untouched. The app reads earlier EXPLORER/STATE.BIN or STATE.BAK without editing them. New saves go to EXPLORER/DEX.BIN with a verified previous copy in DEX.BAK. Restoring a backup can lose the most recent change.
-
-## Compiled target smoke test
-
-With a trusted checkout of andrewspode/hx3302b-x9s-camera at 09d0343ace0f2f02429b4fb3756a3af630218420, extract the CPU module without its command-line entry point. The optional second argument is a private earlier Games-only image next to its STATE.BIN. The emulator simulates memory, SD, the camera, time and display services. It executes the compiled native dispatch, Games entry, loader, relocation, app and exit. It checks the rendered pixels, JPEG link and saved star. It does not test real sensor timing, cache coherency, storage hardware or the flash process.
+The two CPU tests need a trusted checkout of andrewspode/hx3302b-x9s-camera at 09d0343ace0f2f02429b4fb3756a3af630218420. They execute the compiled code with simulated memory, card, camera and display.
 
 ```sh
 sed '/^main()$/d' "$HX/sdk/hxsdk/emu.py" > build/emu_core.py
-PYTHONPATH=build .venv/bin/python tools/fw/xyx_smoke.py "$NATIVE_JPEG"
-PYTHONPATH=build .venv/bin/python tools/fw/xyx_smoke.py "$NATIVE_JPEG" "$PREVIOUS_IMAGE"
+PYTHONPATH=build .venv/bin/python tools/fw/xyx_smoke.py "$NATIVE_640x480_JPEG"
+PYTHONPATH=build .venv/bin/python tools/fw/xyx_update_smoke.py
 ```
 
-Set FIELDCAM_SAMPLES to a folder of native JPEGs before running the tests to replay them through the simulated camera. Never commit these fixtures.
+The second replays the factory updater on in-memory flash: header sector last, then a read-back of all 4 MiB. Neither tests sensor timing, cache behaviour or flash hardware. Set FIELDCAM_SAMPLES to a folder of native JPEGs to replay them through the C tests. Never commit those files.
+
+`build/xyx-screen-test.png` shows the C-rendered screens. `build/xyx4m_tier1_preview/` holds the native artwork and the Games tiles.
+
+## Flash
+
+The camera flashes itself whenever `DestBin.bin` is in the root of the card at power-on, then switches off. The updater has no version check, so the file must come off the card afterwards.
+
+1. Back up the card. Copy everything in `build/sd_card/` to it and keep PHOTO, VIDEO and EXPLORER.
+2. Charge the camera. **Losing power during the update can leave it needing an external programmer.**
+3. Put the card in and power on. Wait for "Upgrading" to finish and the camera to switch off.
+4. Take the card out, delete `DestBin.bin` on a computer, put it back and power on.
+5. `python3 tools/fieldcam.py check-trial --sd "$CARD"` confirms the updater is gone and the app files match.
+
+Rollback: the updater runs before any patched code, so the original dump saved as `DestBin.bin` restores stock the same way.
+
+Existing progress wins over defaults. New saves go to EXPLORER/DEX.BIN with a verified previous copy in DEX.BAK.
 
 ## Field Dex
 
@@ -53,25 +61,23 @@ The executable embeds the full clue list. The SD copy of QUESTS.BIN supplies the
 
 The tests write `build/field-dex.png` from all 120 packed pictures. The bottom row of `build/xyx-screen-test.png` shows the weekly board, page chooser and completed hunt.
 
-## Device acceptance is outstanding
+## Check on the camera
 
-First verify the camera has a working FieldCam host and back up the current SD contents. Use a spare card with the normal camera folders and only the SD trial files. Keep every updater off it. Check the mounted trial copy with `python3 tools/fieldcam.py check-trial --sd "/Volumes/NO NAME"`. Preserve the previous working card for rollback. Never use a failed launch as a reason to flash.
-
-| Screen | Controls and device checks |
+| Screen | Controls and checks |
 | --- | --- |
-| Arcade → Studio | Start in Studio. Check the live lens, SD, charge and steady indicators. Left flips the lens. Up opens Album, Down opens Video and Right opens Tools. OK saves a photo. Confirm both lenses work without stutter or dropped saves. |
-| Tools | Left and Right change a value. OK selects it. Confirm all six looks and five borders appear only on the preview. Check the three-second timer and Back cancellation. Motion blends a quarter of the previous luma preview. Up or Down toggles the ghost. Left undoes the counter without deleting a file. |
-| Field Dex | Choose a habitat through the sixth cell. Select a clue. Right peeks for two seconds, Left toggles the overlay, Up and Down cycle five targets. Check four corners and the icon. OK saves a clean photo and earns one star for the selected clue. The camera trusts the child to identify objects. Reopen that clue to review or retake. A retake keeps the old JPEG. Repeat after a power cycle. |
-| Arcade → Colour | Choose Monster, Paint or Alchemy. Left or Right switches games. Up selects daylight, Down selects indoors. Confirm a stable target colour locks and a different colour fails. OK saves before changing progress. Check samples under real indoor and outdoor light. |
-| Arcade → Hearts | Left and Right browse camera JPEGs and AVI clips. OK toggles a photo heart or starts, pauses and resumes a movie. Up toggles a favourite on either type. Back stops playback. Verify the heart survives a restart. There are no delete or format actions in the app. |
-| Studio → Down | OK starts and stops. Confirm the recording indicator, elapsed time, clean video, audio when enabled, file finalisation and return to live preview. Recording requests a fresh clip and stops at ten minutes, a 1 GiB cap or the card reserve. Test low space only on a disposable trial card. |
-| Arcade → Player | Use local MP3 files in MP3/. OK plays or pauses. Left and Right skip. Up and Down adjust volume. Confirm advancing tracks, the ten-second dark screen, wake and clean exit. The app darkens the picture without changing backlight power. |
-| Arcade → Classics | Select Classics. In Open mode select Parents at the bottom. Release OK, then hold OK for three seconds. Releasing early must cancel. Check owner, native size, enlarged size, shutter sound, film roll and Arcade. Parent requires the hold. Open adds a Right shortcut on the lock screen. Off blocks Classics even for parents. Field Dex and Colour remain available. Leaving settings locks them. Test auto-sleep after three idle minutes. |
-| Recovery | With power off, try a spare card missing a picture. Confirm the word replaces it. Test missing or malformed packs and check ordinary shooting still works. Confirm missing files and failed writes give no new star. With v4, missing or corrupt ARCADE.BIN must return to the native menu. |
+| Power-on | The live camera appears. Back opens the menu. Take a photo and a video, then open both in the gallery. |
+| Games | Slide right through all eight tiles and wrap to Field Dex, then left. Open and leave each one. |
+| Field Dex | OK on a picture opens the finder. Right peeks for two seconds, Left toggles the overlay, Up and Down change target. OK saves a clean photo and earns one star. Reopen a clue to review or retake; a retake keeps the old JPEG. Repeat after a power cycle. |
+| Colour Lab | Left or Right switches Monster, Paint and Alchemy. Up selects daylight, Down indoors. A stable target colour locks and a different colour fails. Check under real light. |
+| Studio | Left flips the lens. Up opens Album, Down opens Video, Right opens Tools. OK saves a photo. Borders and looks appear only on the preview. |
+| Studio → Album | Left and Right browse photos and clips. Up toggles a favourite. OK hearts a photo or plays a clip. There is no delete or format in the app. |
+| Studio → Down | OK starts and stops recording. It stops at ten minutes, 1 GiB or the card reserve. |
+| Studio → Tools → Parents | Hold OK for three seconds. Games: Open plays the five originals freely, Parent asks for the same hold when one is chosen, Off keeps them closed until a parent changes it. Field Dex, Colour Lab and Studio stay open. The hold deters a child; it is not a password. |
+| Recovery | Without the card, or with ARCADE.BIN missing, the three new tiles return to Games. The camera and the five original games still work. |
 
-Arcade requests an 8-bit baseline JPEG at 640×480 by default. **2×** requests 1280×960. Enlarging the saved file adds no sensor detail. Legacy 4MP and 5MP selections fall back to native. The app checks the encoded dimensions and end marker before recording a find. The board routines, physical timing, audio, preview and actual files still require camera tests.
+The app requests an 8-bit baseline JPEG at 640×480 by default. **2×** requests 1280×960. Enlarging the saved file adds no sensor detail. Legacy 4MP and 5MP selections fall back to native. The app checks the encoded dimensions and end marker before recording a find. The board routines, physical timing, audio, preview and actual files still require camera tests.
 
-Reattach the trial card and pass fresh sample paths to decode them. The Studio video check uses ffprobe and Pillow. It decodes every JPEG and reports the exact 504-byte empty sectors used in these AVI recordings separately. Verify audio independently.
+Reattach the card and pass fresh sample paths to decode them. The Studio video check uses ffprobe and Pillow. It decodes every JPEG and reports the exact 504-byte empty sectors used in these AVI recordings separately. Verify audio independently.
 
 ```sh
 python3 tools/fieldcam.py check-trial --sd "$CARD" \

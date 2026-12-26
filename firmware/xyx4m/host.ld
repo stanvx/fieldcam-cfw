@@ -1,14 +1,13 @@
 /*
- * FieldCam CFW — Linker Script for XYX-4M Host
- * Placed at 0x02015c28 inside isolated Game 0 slot [0x02015c28, 0x020165b8) (2448 bytes).
+ * FieldCam CFW: linker script for the XYX-4M resident code.
+ * [0x02047580, 0x02047c5c) is one stock function with no caller, pointer or branch into it.
  */
-ENTRY(fc_host_entry)
 SECTIONS {
-  . = 0x02015c28;
-  .text : { KEEP(*(.text.entry)) *(.text .text.*) }
-  ASSERT(fc_host_entry == 0x02015c28, "Wrong Arcade entry address")
+  . = 0x02047580;
+  .text : { *(.text .text.*) }
   .rodata : ALIGN(4) { *(.rodata .rodata.*) }
   .data : ALIGN(4) { *(.data .data.*) }
   .bss : ALIGN(4) { *(.bss .bss.* COMMON) }
+  ASSERT(. <= 0x02047c5c, "Resident code exceeds the unused function")
   /DISCARD/ : { *(.comment) *(.eh_frame) }
 }

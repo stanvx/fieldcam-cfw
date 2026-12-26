@@ -2,7 +2,7 @@
  * FieldCam CFW — XYX-4M Hardware Service Table (Tier 2)
  *
  * Verified from XYX-4M / 0310+0310 / 3030-8 stock dump (OR1K-LE, no delay slots).
- * Passed by host.c (in isolated Game 0 slot 0x02015c28) to SD-loaded ARCADE.BIN.
+ * Passed by host.c to SD-loaded ARCADE.BIN. The two ship together, so versions must match.
  */
 #ifndef FIELDCAM_XYX_SVC_H
 #define FIELDCAM_XYX_SVC_H
@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 #define FC_XYX_SVC_MAGIC 0x46435859u /* 'FCXY' */
-#define FC_XYX_SVC_VER   4u
+#define FC_XYX_SVC_VER   5u
 
 /* Verified XYX-4M message queue event codes (fw_msg_recv & 0xFF) */
 #define XYX_EV_TICK       0x0Bu /* stock game tick, variable rate */
@@ -74,10 +74,7 @@ typedef struct {
     void     (*f_close)(int fd);
     uint32_t (*f_size)(int fd);
 
-    /* Optional stock mini-games (Game 1..4) for parent-approved Arcade mode */
-    void     (*stock_games[4])(void);
-
-    /* v2: Live camera sensor, real JPEG photo capture, lens flip, warm sound */
+    /* Live camera sensor, real JPEG photo capture, lens flip, warm sound */
     void     (*cam_sensor_init)(void);
     void     (*cam_preview_en)(uint32_t enable);
     void     (*cam_isp_start)(void);
@@ -88,7 +85,13 @@ typedef struct {
     void     (*take_photo_spi)(void);
     void     (*play_sound)(uint32_t sound_id);
     void     (*flip_lens)(void);
+
+    /* Set after a parent unlock. Opens the five original games until power-off. */
+    uint8_t  *classics_open;
 } fc_xyx_svc_t;
+
+/* Tiles in the native Games carousel. The five original games follow ours. */
+enum { TILE_DEX, TILE_LAB, TILE_STUDIO, TILE_CLASSICS, TILE_COUNT = TILE_CLASSICS + 5 };
 
 typedef void (*fc_explorer_entry_t)(const fc_xyx_svc_t *svc);
 

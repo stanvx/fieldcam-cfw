@@ -28,13 +28,13 @@ class TestDeviceProbe(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "EXPLORER").mkdir()
-            files = ("EXPLORER.BIN", "ARCADE.BIN", "EXPLORER/QUESTS.BIN")
+            files = ("ARCADE.BIN", "EXPLORER/QUESTS.BIN")
             for name in files:
                 (root / name).write_bytes(b"bundle")
             digest = hashlib.sha256(b"bundle").hexdigest()
             manifest = root / "demo.sha256"
-            manifest.write_text("".join(f"{digest}  {name}\n" for name in files))
-            self.assertEqual(check_trial.verify_card(root, manifest), 3)
+            manifest.write_text("".join(f"{digest}  {name}\n" for name in (*files, "DestBin.bin")))
+            self.assertEqual(check_trial.verify_card(root, manifest), 2)
             updater = root / "DeStBiN.BIN"
             updater.touch()
             with self.assertRaisesRegex(ValueError, "Updater present"):

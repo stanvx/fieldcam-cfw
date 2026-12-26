@@ -199,6 +199,95 @@ def encode_nv21_gold_focus_ring() -> tuple[bytes, Image.Image]:
     return tile * 6, rgba
 
 
+def encode_rgba_to_nv21_keyed(rgba: Image.Image) -> bytes:
+    """Encode an RGBA image to NV21 with 2x2 block chroma averaging & 0x8C/0x80 transparency key."""
+    w, h = rgba.size
+    if (w & 1) or (h & 1):
+        raise RuntimeError(f"NV21 dimensions must be even: {w}x{h}")
+    px = rgba.load()
+    y_plane = bytearray(w * h)
+    uv_plane = bytearray(w * (h // 2))
+
+    for y in range(h):
+        row = y * w
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                y_plane[row + x] = 0x8C
+            else:
+                Y = max(16, min(235, int(0.299 * r + 0.587 * g + 0.114 * b)))
+                y_plane[row + x] = 0x8D if Y == 0x8C else Y
+
+    for y in range(0, h, 2):
+        uv_row = (y // 2) * w
+        for x in range(0, w, 2):
+            covered = [
+                px[x + dx, y + dy][:3]
+                for dy in (0, 1)
+                for dx in (0, 1)
+                if px[x + dx, y + dy][3] >= 128
+            ]
+            uv_idx = uv_row + x
+            if not covered:
+                uv_plane[uv_idx] = 0x80      # V
+                uv_plane[uv_idx + 1] = 0x80  # U
+            else:
+                r = sum(c[0] for c in covered) / len(covered)
+                g = sum(c[1] for c in covered) / len(covered)
+                b = sum(c[2] for c in covered) / len(covered)
+                U = max(16, min(240, int(-0.168736 * r - 0.331264 * g + 0.500000 * b + 128)))
+                V = max(16, min(240, int(0.500000 * r - 0.418688 * g - 0.081312 * b + 128)))
+                uv_plane[uv_idx] = V
+                uv_plane[uv_idx + 1] = U
+    return bytes(y_plane) + bytes(uv_plane)
+
+
+def render_games_tile(icon: Image.Image, label: str, rim_rgb: tuple[int, int, int]) -> bytes:
+    """120x120 rounded card for the native Games carousel."""
+    rgba = Image.new("RGBA", (120, 120), (0, 0, 0, 0))
+    d = ImageDraw.Draw(rgba)
+    d.rounded_rectangle([2, 2, 117, 117], radius=18, fill=(28, 36, 54, 255), outline=(*rim_rgb, 255), width=4)
+    d.rounded_rectangle([8, 8, 111, 111], radius=13, fill=(36, 46, 68, 255), outline=(72, 88, 118, 255), width=1)
+    icon = icon.resize((74, 74), Image.Resampling.LANCZOS)
+    rgba.paste(icon, (23, 13), icon)
+    d.text((60, 99), label, fill=(248, 246, 240, 255), anchor="mm", font=load_font(13))
+    tile = encode_rgba_to_nv21_keyed(rgba)
+    if len(tile) != 21600:
+        raise RuntimeError(f"Unexpected Games tile length: {len(tile)}")
+    return tile
+
+
+def games_tiles(assets: Path) -> list[bytes]:
+    """Field Dex, Colour Lab and Studio, in carousel order."""
+    art = lambda path: Image.open(require_file(assets / path)).convert("RGBA")
+    studio = art("menu/shoot.png").resize((256, 256))
+    wand = art("menu/magic_wand.png").resize((150, 150), Image.Resampling.LANCZOS)
+    studio.alpha_composite(wand, (106, 0))
+    return [
+        render_games_tile(art("menu/quest.png"), "FIELD DEX", (245, 197, 66)),
+        render_games_tile(art("color_lab/monster_red.png"), "COLOUR LAB", (231, 76, 60)),
+        render_games_tile(studio, "STUDIO", (46, 204, 113)),
+    ]
+
+
+def decode_nv21_tile_rgb(tile: bytes, w: int = 120, h: int = 120) -> Image.Image:
+    y_plane = tile[: w * h]
+    vu_plane = tile[w * h :]
+    img = Image.new("RGB", (w, h))
+    px = img.load()
+    for y in range(h):
+        for x in range(w):
+            Y = y_plane[y * w + x]
+            uv_i = (y // 2) * w + (x & ~1)
+            V = vu_plane[uv_i]
+            U = vu_plane[uv_i + 1]
+            r = max(0, min(255, int(Y + 1.402 * (V - 128))))
+            g = max(0, min(255, int(Y - 0.344136 * (U - 128) - 0.714136 * (V - 128))))
+            b = max(0, min(255, int(Y + 1.772 * (U - 128))))
+            px[x, y] = (r, g, b)
+    return img
+
+
 def render_main_menu_aligned(menu_dir: Path) -> Image.Image:
     """Exact stock-measured 2x3 cell centers: x=58,158,258; y=72,178 (no ring clip!)."""
     im = Image.new("RGB", (320, 240), (18, 22, 31))

@@ -1,4 +1,4 @@
-"""Read-only verification of the staged app, SD copy and optional camera samples."""
+"""Read-only check of the card after a flash: no updater left, app files intact, samples decode."""
 from __future__ import annotations
 
 import argparse
@@ -11,27 +11,27 @@ import subprocess
 from PIL import Image
 from probe import DANGEROUS_UPDATER_NAMES
 
-MANIFEST = Path(__file__).resolve().parents[2] / "build" / "sd_only.sha256"
+MANIFEST = Path(__file__).resolve().parents[2] / "build" / "sd_card.sha256"
 
 
 def verify_card(sd: Path, manifest: Path = MANIFEST) -> int:
     sd = sd.resolve(strict=True)
     updaters = [p.name for p in sd.iterdir() if p.name.lower() in DANGEROUS_UPDATER_NAMES]
     if updaters:
-        raise ValueError(f"Updater present on trial card: {updaters}")
+        raise ValueError(f"Updater present, so the camera would flash again at power-on: {updaters}")
     entries = {}
     for line in manifest.read_text().splitlines():
         digest, rel = line.split("  ", 1)
+        if rel.lower() in DANGEROUS_UPDATER_NAMES:
+            continue  # Staged for the flash, then removed
         path = sd / rel
         if not path.is_file() or sd not in path.resolve().parents:
             raise ValueError(f"Missing or linked card file: {rel}")
         if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise ValueError(f"Card file differs: {rel}")
         entries[rel] = digest
-    if not {"EXPLORER.BIN", "ARCADE.BIN", "EXPLORER/QUESTS.BIN"} <= entries.keys():
+    if not {"ARCADE.BIN", "EXPLORER/QUESTS.BIN"} <= entries.keys():
         raise ValueError("Incomplete app manifest")
-    if entries["ARCADE.BIN"] != entries["EXPLORER.BIN"]:
-        raise ValueError("Arcade builds differ between loaders")
     return len(entries)
 
 
