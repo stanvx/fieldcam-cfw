@@ -182,6 +182,7 @@ def run(jpeg):
         name, handle = fds[c.r[3]]
         pos, n = c.r[4]-RAM0, c.r[5]
         assert 0 <= pos <= len(mem.ram)-n
+        assert n < 512 or pos % 16 == 0, f"Whole-sector transfer of {name} to unaligned {pos:#x}"
         if c.pc == RAM0+0x54494:
             assert name == STATE
             return handle.write(mem.ram[pos:pos+n])

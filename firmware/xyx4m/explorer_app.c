@@ -302,18 +302,44 @@ typedef struct {
     uint8_t ghost[GHOST], candidate[GHOST];
     bool frame_ready;
     char fav[FAV_CAP+1];
-    uint8_t scratch[4096];
+    /* The card driver moves whole sectors straight to the caller's address without fixing alignment.
+       Only this block touches the card. */
+    uint8_t scratch[4096] __attribute__((aligned(64)));
 } app_t;
 static app_t *a;
 static const fc_xyx_svc_t *io;
 static uint8_t *y, *uv;
+
+static bool get(int fd, void *dst, unsigned n)
+{
+    for (uint8_t *p=dst; n;) {
+        unsigned k = n > sizeof a->scratch ? sizeof a->scratch : n;
+        if (io->f_read(fd,a->scratch,k) != (int)k) return false;
+        if (p != a->scratch) memcpy(p,a->scratch,k);
+        n -= k;
+        p += k;
+    }
+    return true;
+}
+
+static bool put(int fd, const void *src, unsigned n)
+{
+    for (const uint8_t *p=src; n;) {
+        unsigned k = n > sizeof a->scratch ? sizeof a->scratch : n;
+        memcpy(a->scratch,p,k);
+        if (io->f_write(fd,a->scratch,k) != (int)k) return false;
+        n -= k;
+        p += k;
+    }
+    return true;
+}
 
 static unsigned read_file(const char *path, void *buf, unsigned limit)
 {
     int fd = io->f_open(path,1);
     if (fd < 0) return 0;
     unsigned n = io->f_size(fd);
-    if (!n || n > limit || io->f_read(fd,buf,n) != (int)n) n = 0;
+    if (!n || n > limit || !get(fd,buf,n)) n = 0;
     io->f_close(fd);
     return n;
 }
@@ -322,7 +348,7 @@ static bool write_verified(const char *path, const void *data, unsigned n)
 {
     int fd = io->f_open(path,11);
     if (fd < 0) return false;
-    bool ok = io->f_write(fd,data,n) == (int)n;
+    bool ok = put(fd,data,n);
     io->f_close(fd);
     if (!ok || (fd=io->f_open(path,1)) < 0) return false;
     ok = io->f_size(fd) == n;
@@ -566,7 +592,7 @@ static bool read_favs(const char *path)
     int fd = io->f_open(path,1);
     if (fd<0) return false;
     unsigned n = io->f_size(fd);
-    bool ok = n && n<=FAV_CAP && io->f_read(fd,a->fav,n)==(int)n;
+    bool ok = n && n<=FAV_CAP && get(fd,a->fav,n);
     io->f_close(fd);
     if (!ok || n%19!=2 || a->fav[n-2]!='#' || a->fav[n-1]!='\n') return false;
     a->fav[n-2]=0;
@@ -1112,8 +1138,8 @@ static void capture(void)
     unsigned scale=a->st.photo_res+1;
     char path[20]={0};
     a->pending=false;
-    if (a->hw.sd!=4 || !xyx_photo(io,640*scale,480*scale,path) || !media_path(path,false) ||
-        !jpeg_ok(path,640*scale,480*scale)) { toast("SAVE ERROR"); return; }
+    if (a->hw.sd!=4 || !xyx_photo(io,640*scale,480*scale,path)) { toast("PHOTO ERROR"); return; }
+    if (!media_path(path,false) || !jpeg_ok(path,640*scale,480*scale)) { toast("SAVE ERROR"); return; }
     fieldcam_state_t prev=a->st;
     if (a->hunt) a->st.camera_mode=FC_MODE_EXPLORER;
     fc_capture_result_t result=fc_state_record_capture(&a->st,a->hunt?clue(a->target)->id:FC_DEX_MAX_ITEMS);
