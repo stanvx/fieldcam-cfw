@@ -22,11 +22,11 @@ Holding **Shutter** (3.0 s on main menu) or **UP + DOWN** (3.0 s) opens the **Pa
   - `POINT_AND_SHOOT` — Boot directly to clean viewfinder (zero HUD; ideal for toddlers).
   - `FILM_ROLL` — Screen-free 24-shot mystery roll counter (hides instant playback until roll is full or parent unlocks).
   - `STOCK_MENU` — Boot to the clean 4-icon ribbon (`SHOOT · QUEST · ALBUM · MUSIC`).
-- **Games Gatekeeper Policy:**
-  - `HIDDEN_HOLD` — Games hidden from ribbon; 3-second parent hold opens Games.
-  - `QUEST_REWARD` — Completing all 5 quest stars unlocks a session Arcade Star on the ribbon (+ parent hold override).
+- **Games Gatekeeper Policy (Decoupled from Photography):**
+  - `HIDDEN_HOLD` — Games hidden from menu; 3-second parent hold opens Games.
   - `LOCKED_OFF` — Games disabled completely.
   - `OPEN` — Games shown directly on menu.
+  - *(Why no photo-count game unlock: tying games to photo counts incentivizes kids to spam fake floor photos. Instead, photography is its own Pokémon Snap-style **Field Dex** collection where kids discover entries and upgrade their shots!)*
 - **Capture & Audio:**
   - `Photo Size`: `NATIVE 640x480` (default, crispest/fastest) or `CLEAN 1280x960`.
   - `Sound`: `SOFT SHUTTER` (gentle click + chimes, no shrill key beeps), `SILENT`, or `STOCK`.
@@ -53,9 +53,11 @@ FILM_ROLL_LIMIT=24
   - **Right (tap)**: **Peek Hotkey** — centered `64×64` pixel-art Target Card + big 1–2 word sight label (`LEAF`, `RED`, `CIRCLE`) for 2.0 seconds, then auto-clears.
   - **Up / Down (tap in Quest Mode)**: Cycle between the 5 quest targets in any order.
   - **Left (tap)**: Toggle HUD overlay on/off.
-- **2×3 Quest Board (Trophy Grid)**:
-  - Slots 1–5: Captured `80×60` `.THM` thumbnails framed in gold vs greyed pixel-art silhouettes.
-  - Slot 6: Star counter (`3/5`) / Pack switcher / golden **ARCADE UNLOCKED** trophy when `5/5`.
+- **Field Dex (2×3 Pokémon Snap-Style Collection Book):**
+  - Every discovery has a numbered entry (`#01 LEAF`, `#02 BUG`, `#03 FLOWER`, `#04 BARK`, `#05 CLOUD`, etc.) grouped by habitat (`BACKYARD`, `INDOOR`, `EXPLORER`, `CAMPING`).
+  - **Uncaught slots** show a mystery / reference field card (using real SD-card photos from `/EXPLORER/CARDS/`, or cleanly omitting the photo if absent).
+  - **Caught slots** display **the child's own captured `80×60` `.THM` photo** inside a warm collector frame — and selecting any caught entry lets them **upgrade / retake** for an even better shot!
+  - Slot 6 shows total Field Dex progress (`3/20 CAUGHT`) and switches habitats.
 
 ## 4. Zero-Stutter Performance & Memory Budget
 

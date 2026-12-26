@@ -28,6 +28,13 @@ void fc_hud_init(fc_hud_t *hud) {
     hud->dirty_mask = FC_DIRTY_TOP_BAR | FC_DIRTY_BRACKETS;
 }
 
+void fc_hud_set_target_has_photo(fc_hud_t *hud, bool has_photo) {
+    if (hud->active_target_has_photo != has_photo) {
+        hud->active_target_has_photo = has_photo;
+        hud->dirty_mask |= (FC_DIRTY_TOP_BAR | FC_DIRTY_PEEK_CARD);
+    }
+}
+
 void fc_hud_trigger_peek(fc_hud_t *hud, uint32_t now_ms) {
     hud->peek_visible  = true;
     hud->peek_until_ms = now_ms + FC_PEEK_DURATION_MS;
@@ -79,13 +86,17 @@ bool fc_hud_render(
 
     if (hud->dirty_mask & FC_DIRTY_TOP_BAR) {
         px += fill_rect(osd_buf, 0, 0, FC_SCREEN_W, FC_TOP_BAR_H, PAL_INK);
-        /* Active target 24x24 badge slot on the left */
-        px += fill_rect(osd_buf, 6, 2, 24, 24, PAL_WHITE);
-        /* 5 progress stars on the right (gold = captured, slate = remaining) */
-        for (uint32_t i = 0; i < FC_QUEST_TARGETS; ++i) {
-            bool earned = (st->star_mask & (1u << i)) != 0;
+        /* Only paint the 24x24 photo thumbnail slot if a real photo card exists on SD.
+           When absent, omit the image cleanly so no ugly placeholder is ever shown. */
+        if (hud->active_target_has_photo) {
+            px += fill_rect(osd_buf, 6, 2, 24, 24, PAL_WHITE);
+        }
+        /* 5 habitat collection pips on the right (gold = discovered in Field Dex) */
+        for (uint32_t i = 0; i < FC_PACK_TARGETS; ++i) {
+            uint8_t entry_id = (uint8_t)(st->active_pack_idx * FC_PACK_TARGETS + i);
+            bool caught = fc_state_is_dex_caught(st, entry_id);
             uint32_t sx = 216u + i * 20u;
-            px += fill_rect(osd_buf, sx, 6, 14, 14, earned ? PAL_GOLD : PAL_SLATE);
+            px += fill_rect(osd_buf, sx, 6, 14, 14, caught ? PAL_GOLD : PAL_SLATE);
         }
     }
 
@@ -103,11 +114,18 @@ bool fc_hud_render(
 
     if (hud->dirty_mask & FC_DIRTY_PEEK_CARD) {
         if (hud->peek_visible) {
-            px += fill_rect(osd_buf, 112, 72, 96, 96, PAL_INK);
-            px += fill_rect(osd_buf, 114, 74, 92, 92, PAL_WHITE);
-            px += fill_rect(osd_buf, 128, 80, 64, 64, PAL_GOLD);
+            if (hud->active_target_has_photo) {
+                /* Full Polaroid / Field Photo Card (photo + bold sight-word footer) */
+                px += fill_rect(osd_buf, 108, 62, 104, 116, PAL_INK);
+                px += fill_rect(osd_buf, 110, 64, 100, 112, PAL_WHITE);
+                px += fill_rect(osd_buf, 128, 72, 64, 64, PAL_GOLD);
+            } else {
+                /* Clean compact label-only card when SD has no photo for this item */
+                px += fill_rect(osd_buf, 96, 94, 128, 52, PAL_INK);
+                px += fill_rect(osd_buf, 98, 96, 124, 48, PAL_WHITE);
+            }
         } else {
-            px += fill_rect(osd_buf, 112, 72, 96, 96, PAL_TRANSPARENT);
+            px += fill_rect(osd_buf, 96, 62, 128, 116, PAL_TRANSPARENT);
         }
     }
 

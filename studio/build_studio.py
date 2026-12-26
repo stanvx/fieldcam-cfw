@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""Build the self-contained 320x240 FieldCam CFW Studio HTML simulator.
+"""Build the 20x-refined 320x240 FieldCam CFW Studio HTML simulator.
 
-Embeds the REAL compiled ASSETS.PAK palette/sprites and QUESTS.TXT packs so
-parents and kids can test-drive the viewfinder HUD, Peek Card, 2x3 Quest Board,
-Film Roll mode, 3-second Parent Gatekeeper, and On-Device Parent Settings
-(including live kid-name & mode customization + CONFIG.TXT export) in any browser.
+Features:
+  - Tactile illustrated 4-icon menu (loads real PNGs from assets/menu/ when present)
+  - Real picture-book / photo target cards from assets/cards/ (stored on SD as
+    /EXPLORER/CARDS/); if a card is missing, cleanly omits the picture slot
+    (zero ugly procedural fallback icons!)
+  - Pokemon Snap-style Field Dex (#01..#20): discover entries & upgrade shots
+    with better photos — games are completely decoupled from photography
+  - On-Device Parent Settings (3s hold): customize Kid/Owner Name, Camera Mode
+    (EXPLORER, POINT_AND_SHOOT, FILM_ROLL, STOCK_MENU), Games Policy
+    (HIDDEN_HOLD, LOCKED_OFF, OPEN), Photo Res, Sound, Look, and CONFIG.TXT
 """
 
 from __future__ import annotations
@@ -16,30 +22,46 @@ from pathlib import Path
 import struct
 
 
-def load_pak(pak_path: Path) -> dict:
-    data = pak_path.read_bytes()
-    magic, ver, count, pal_off, dir_off = struct.unpack_from("<4sHHII", data, 0)
-    if magic != b"WPAK":
-        raise ValueError(f"Bad ASSETS.PAK magic: {magic!r}")
-    palette = []
-    for i in range(256):
-        r, g, b = struct.unpack_from("<BBB", data, pal_off + i * 3)
-        palette.append([r, g, b])
-    sprites = {}
-    for i in range(count):
-        sid, flags, name_raw, off24, off64, _ = struct.unpack_from(
-            "<HH8sIII", data, dir_off + i * 24
-        )
-        name = name_raw.rstrip(b"\x00").decode("ascii")
-        px24 = base64.b64encode(data[off24 : off24 + 24 * 24]).decode("ascii")
-        px64 = base64.b64encode(data[off64 : off64 + 64 * 64]).decode("ascii")
-        sprites[str(sid)] = {"id": sid, "name": name, "flags": flags, "px24": px24, "px64": px64}
-    return {"version": ver, "palette": palette, "sprites": sprites}
+def encode_png_data_uri(path: Path) -> str:
+    b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+    mime = "image/jpeg" if path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+    return f"data:{mime};base64,{b64}"
+
+
+def load_menu_icons(menu_dir: Path | None) -> dict[str, str]:
+    icons: dict[str, str] = {}
+    if not menu_dir or not menu_dir.is_dir():
+        return icons
+    for name in ("shoot", "quest", "album", "music", "arcade", "settings"):
+        for ext in (".png", ".jpg", ".jpeg"):
+            p = menu_dir / f"{name}{ext}"
+            if p.is_file():
+                icons[name] = encode_png_data_uri(p)
+                break
+    return icons
+
+
+def load_card_images(cards_dir: Path | None) -> dict[str, str]:
+    cards: dict[str, str] = {}
+    if not cards_dir or not cards_dir.is_dir():
+        return cards
+    for p in sorted(cards_dir.iterdir()):
+        if not p.is_file() or p.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+            continue
+        stem = p.stem
+        # Match "11_LEAF" -> key "11" and "LEAF"
+        parts = stem.split("_", 1)
+        uri = encode_png_data_uri(p)
+        if parts[0].isdigit():
+            cards[str(int(parts[0]))] = uri
+        cards[parts[-1].upper()] = uri
+    return cards
 
 
 def load_quests(txt_path: Path) -> list[dict]:
     packs: list[dict] = []
     cur: dict | None = None
+    dex_num = 1
     for raw in txt_path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -49,7 +71,15 @@ def load_quests(txt_path: Path) -> list[dict]:
             packs.append(cur)
         elif cur is not None:
             sid, label, swatch = [p.strip() for p in line.split(",", 2)]
-            cur["items"].append({"spriteId": str(int(sid)), "label": label, "swatch": "#" + swatch})
+            cur["items"].append(
+                {
+                    "dexId": dex_num,
+                    "spriteId": str(int(sid)),
+                    "label": label,
+                    "swatch": "#" + swatch,
+                }
+            )
+            dex_num += 1
     return packs
 
 
@@ -60,67 +90,75 @@ HTML_TEMPLATE = """<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>FieldCam CFW Studio — 320×240 Simulator</title>
 <style>
-  :root { --bg:#12161f; --panel:#1c2230; --ink:#f4f6fa; --muted:#9aa5b8; --accent:#f5c542; --green:#2ecc71; }
+  :root { --bg:#0f141d; --panel:#18202e; --ink:#f6f4ee; --muted:#9aa6ba; --gold:#f5c542; --cream:#f8f5ec; --green:#2ecc71; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); display:flex; justify-content:center; padding:24px; }
-  .wrap { max-width:960px; width:100%; display:grid; grid-template-columns:auto 300px; gap:24px; align-items:start; }
-  .camera { background:#273043; padding:20px; border-radius:24px; border:2px solid #394660; box-shadow:0 20px 50px rgba(0,0,0,.45); }
-  canvas { width:640px; height:480px; image-rendering:pixelated; border-radius:8px; border:3px solid #0b0e14; background:#000; display:block; }
+  .wrap { max-width:1020px; width:100%; display:grid; grid-template-columns:auto 320px; gap:24px; align-items:start; }
+  .camera { background:linear-gradient(145deg,#2a3447,#1c2331); padding:22px; border-radius:28px; border:2px solid #3c4a66; box-shadow:0 24px 60px rgba(0,0,0,.5); }
+  .bezel { background:#0b0e14; padding:10px; border-radius:14px; border:2px solid #394660; }
+  canvas { width:640px; height:480px; border-radius:6px; background:#000; display:block; }
   .controls { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; justify-content:center; }
-  button { background:#33405a; color:var(--ink); border:1px solid #4d5f82; border-radius:10px; padding:10px 14px; font-weight:600; cursor:pointer; user-select:none; }
-  button:hover { background:#415273; }
-  button.primary { background:var(--accent); color:#151821; border-color:#ffd86b; }
-  .panel { background:var(--panel); border:1px solid #2f3a52; border-radius:16px; padding:16px; }
-  h1 { font-size:18px; margin:0 0 6px; }
-  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:16px 0 8px; }
+  button { background:#2d3952; color:var(--ink); border:1px solid #485b80; border-radius:10px; padding:9px 13px; font-weight:600; font-size:13px; cursor:pointer; user-select:none; }
+  button:hover { background:#3c4d6e; }
+  button.primary { background:var(--gold); color:#151821; border-color:#ffe07d; }
+  .panel { background:var(--panel); border:1px solid #2c384f; border-radius:18px; padding:18px; }
+  h1 { font-size:18px; margin:0 0 6px; letter-spacing:-0.01em; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:16px 0 8px; }
   label { display:block; font-size:12px; color:var(--muted); margin:8px 0 4px; }
-  input, select { width:100%; background:#12161f; color:var(--ink); border:1px solid #394660; border-radius:8px; padding:8px; font-size:13px; }
-  pre { background:#0e121a; border:1px solid #2b354a; border-radius:8px; padding:10px; font-size:11px; overflow:auto; color:#b8f2d0; }
-  .hint { font-size:12px; color:var(--muted); line-height:1.45; }
+  input, select { width:100%; background:#101622; color:var(--ink); border:1px solid #354461; border-radius:8px; padding:8px; font-size:13px; }
+  .toggle-row { display:flex; align-items:center; gap:8px; margin-top:10px; font-size:12px; color:var(--ink); }
+  .toggle-row input { width:auto; }
+  pre { background:#0d111a; border:1px solid #28334a; border-radius:8px; padding:10px; font-size:11px; overflow:auto; color:#b8f2d0; margin:6px 0 0; }
+  .hint { font-size:12px; color:var(--muted); line-height:1.45; margin:0; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="camera">
-    <canvas id="lcd" width="320" height="240"></canvas>
+    <div class="bezel">
+      <canvas id="lcd" width="320" height="240"></canvas>
+    </div>
     <div class="controls">
       <button class="primary" id="btnShutter">Shutter (Space)</button>
-      <button id="btnPeek">Peek (Right)</button>
+      <button id="btnPeek">Peek Card (Right)</button>
       <button id="btnUp">Prev (Up)</button>
       <button id="btnDown">Next (Down)</button>
       <button id="btnLeft">HUD (Left)</button>
       <button id="btnMenu">Menu (M)</button>
-      <button id="btnBoard">Quest Board (B)</button>
-      <button id="btnParent">Hold 3s: Parent Lock</button>
+      <button id="btnDex">Field Dex (B)</button>
+      <button id="btnParent">Hold 3s: Parent Settings</button>
     </div>
   </div>
   <div class="panel">
     <h1>FieldCam CFW Studio</h1>
-    <p class="hint">Live 320×240 simulator running real compiled <code>ASSETS.PAK</code> + <code>QUESTS.TXT</code>. Customize identity &amp; modes here without recompiling firmware.</p>
+    <p class="hint">320×240 simulator running the Field Dex collection model, tactile illustrated menu, real SD picture cards, and live Parent Settings.</p>
     <h2>Parent Settings (Live)</h2>
     <label>Kid / Owner Name (blank = FIELD CAM)</label>
     <input id="ownerInput" maxlength="12" placeholder="e.g. ALEX" />
     <label>Camera Mode</label>
     <select id="modeSelect">
-      <option value="EXPLORER">EXPLORER (Instant Viewfinder + Quest HUD)</option>
+      <option value="EXPLORER">EXPLORER (Instant Viewfinder + Field Dex)</option>
       <option value="POINT_AND_SHOOT">POINT &amp; SHOOT (Pure Clean Viewfinder)</option>
       <option value="FILM_ROLL">FILM ROLL (24-Shot Screen-Free Roll)</option>
-      <option value="STOCK_MENU">MENU (4-Icon Ribbon)</option>
+      <option value="STOCK_MENU">MENU (4-Icon Illustrated Menu)</option>
     </select>
-    <label>Games Gatekeeper Policy</label>
+    <label>Games Policy (Parent-Controlled)</label>
     <select id="gamesSelect">
-      <option value="QUEST_REWARD">QUEST_REWARD (5 Stars Unlocks Arcade)</option>
-      <option value="HIDDEN_HOLD">HIDDEN_HOLD (3s Parent Hold Only)</option>
+      <option value="HIDDEN_HOLD">HIDDEN_HOLD (3s Parent Hold)</option>
       <option value="LOCKED_OFF">LOCKED_OFF (Disabled)</option>
       <option value="OPEN">OPEN (Visible on Menu)</option>
     </select>
-    <label>Active Quest Pack</label>
+    <label>Active Habitat Pack</label>
     <select id="packSelect"></select>
-    <div style="margin-top:10px;display:flex;gap:8px;">
-      <button id="btnReset" style="flex:1;">Reset Quest</button>
+    <label class="toggle-row">
+      <input type="checkbox" id="sdCardsToggle" checked />
+      <span>SD card has /EXPLORER/CARDS/ pictures (uncheck to test clean missing-card fallback)</span>
+    </label>
+    <div style="margin-top:12px;display:flex;gap:8px;">
+      <button id="btnReset" style="flex:1;">Reset Field Dex</button>
       <button id="btnBoot" style="flex:1;">Reboot Splash</button>
     </div>
-    <h2>Generated /EXPLORER/CONFIG.TXT</h2>
+    <h2>/EXPLORER/CONFIG.TXT</h2>
     <pre id="configPreview"></pre>
   </div>
 </div>
@@ -128,35 +166,34 @@ HTML_TEMPLATE = """<!doctype html>
 const DATA = __PAYLOAD_JSON__;
 const canvas = document.getElementById('lcd');
 const ctx = canvas.getContext('2d');
-const pal = DATA.pak.palette;
 
-function decodeB64(b64) {
-  const bin = atob(b64);
-  const arr = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-  return arr;
+const menuImgs = {};
+for (const [k, uri] of Object.entries(DATA.menuIcons || {})) {
+  const im = new Image(); im.src = uri; menuImgs[k] = im;
 }
-for (const k of Object.keys(DATA.pak.sprites)) {
-  DATA.pak.sprites[k].buf24 = decodeB64(DATA.pak.sprites[k].px24);
-  DATA.pak.sprites[k].buf64 = decodeB64(DATA.pak.sprites[k].px64);
+const cardImgs = {};
+for (const [k, uri] of Object.entries(DATA.cardImages || {})) {
+  const im = new Image(); im.src = uri; cardImgs[k] = im;
 }
 
 const state = {
-  screen: 'BOOT', // BOOT | VIEWFINDER | MENU | BOARD | PARENT
-  bootUntil: performance.now() + 1200,
+  screen: 'BOOT', // BOOT | VIEWFINDER | MENU | DEX | PARENT
+  bootUntil: performance.now() + 1100,
   owner: '',
   mode: 'EXPLORER',
-  games: 'QUEST_REWARD',
+  games: 'HIDDEN_HOLD',
   packIdx: 0,
   targetIdx: 0,
-  stars: 0,
+  menuSel: 0,
+  sdHasCards: true,
+  caught: {}, // dexId -> { capturedDataUrl }
   filmCount: 0,
   filmLimit: 24,
   hudEnabled: true,
   peekUntil: 0,
   toastUntil: 0,
+  toastText: '',
   holdStart: 0,
-  thumbs: {},
 };
 
 const packSel = document.getElementById('packSelect');
@@ -166,6 +203,31 @@ DATA.quests.forEach((p, idx) => {
   opt.textContent = p.name;
   packSel.appendChild(opt);
 });
+
+function totalDexItems() {
+  return DATA.quests.reduce((acc, p) => acc + p.items.length, 0);
+}
+function caughtCount() {
+  return Object.keys(state.caught).length;
+}
+function bootTitle() {
+  return state.owner ? `${state.owner}'S CAM` : 'FIELD CAM';
+}
+function getCardImage(item) {
+  if (!state.sdHasCards) return null;
+  const img = cardImgs[item.spriteId] || cardImgs[item.label];
+  return (img && img.complete && img.naturalWidth > 0) ? img : null;
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
 
 function updateConfigPreview() {
   const lines = [
@@ -187,48 +249,48 @@ function beep(freq, dur) {
     const g = ac.createGain();
     o.type = 'triangle';
     o.frequency.value = freq;
-    g.gain.setValueAtTime(0.08, ac.currentTime);
+    g.gain.setValueAtTime(0.07, ac.currentTime);
     g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
     o.connect(g); g.connect(ac.destination);
     o.start(); o.stop(ac.currentTime + dur);
   } catch (_) {}
 }
 
-function drawSprite(buf, size, dx, dy, silhouette=false) {
-  const img = ctx.createImageData(size, size);
-  for (let i = 0; i < size * size; i++) {
-    const idx = buf[i];
-    if (idx === 0) continue;
-    const rgb = silhouette ? [95, 108, 128] : pal[idx];
-    img.data[i * 4] = rgb[0];
-    img.data[i * 4 + 1] = rgb[1];
-    img.data[i * 4 + 2] = rgb[2];
-    img.data[i * 4 + 3] = 255;
-  }
-  const tmp = document.createElement('canvas');
-  tmp.width = size; tmp.height = size;
-  tmp.getContext('2d').putImageData(img, 0, 0);
-  ctx.drawImage(tmp, dx, dy);
-}
-
 function drawSimulatedScene(t) {
   const g = ctx.createLinearGradient(0, 0, 0, 240);
   g.addColorStop(0, '#6bb8f0');
-  g.addColorStop(0.55, '#a8dbf7');
-  g.addColorStop(0.56, '#4fa358');
+  g.addColorStop(0.55, '#b6e2fa');
+  g.addColorStop(0.56, '#57ab60');
   g.addColorStop(1, '#2f6d38');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 320, 240);
-  // Subtle drifting cloud + backyard bush
-  const cx = ((t * 0.015) % 380) - 40;
-  ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  ctx.beginPath(); ctx.arc(cx, 62, 18, 0, Math.PI*2); ctx.arc(cx+18, 58, 22, 0, Math.PI*2); ctx.arc(cx+38, 63, 16, 0, Math.PI*2); ctx.fill();
-  ctx.fillStyle = '#24592c';
-  ctx.beginPath(); ctx.arc(60, 155, 42, 0, Math.PI*2); ctx.arc(265, 162, 48, 0, Math.PI*2); ctx.fill();
+  const cx = ((t * 0.014) % 380) - 40;
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.beginPath(); ctx.arc(cx, 62, 18, 0, Math.PI*2); ctx.arc(cx+18, 56, 22, 0, Math.PI*2); ctx.arc(cx+38, 63, 16, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#255c2e';
+  ctx.beginPath(); ctx.arc(58, 162, 46, 0, Math.PI*2); ctx.arc(266, 168, 50, 0, Math.PI*2); ctx.fill();
 }
 
-function bootTitle() {
-  return state.owner ? `${state.owner}'S CAM` : 'FIELD CAM';
+function drawMenuTile(x, y, w, h, key, label, selected) {
+  roundRect(x, y, w, h, 12);
+  ctx.fillStyle = selected ? '#f8f5ec' : '#1e2738';
+  ctx.fill();
+  ctx.lineWidth = selected ? 3 : 1.5;
+  ctx.strokeStyle = selected ? '#f5c542' : '#33425c';
+  ctx.stroke();
+
+  const img = menuImgs[key];
+  if (img && img.complete && img.naturalWidth > 0) {
+    ctx.drawImage(img, x + (w - 46) / 2, y + 8, 46, 46);
+  } else {
+    // Clean geometric icon glyph only if menu PNG hasn't been generated yet
+    ctx.fillStyle = selected ? '#18202e' : '#f5c542';
+    ctx.beginPath(); ctx.arc(x + w / 2, y + 31, 16, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = selected ? '#151b26' : '#f0eee8';
+  ctx.font = 'bold 11px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, x + w / 2, y + h - 10);
 }
 
 function render(now) {
@@ -238,163 +300,231 @@ function render(now) {
   ctx.clearRect(0, 0, 320, 240);
 
   if (state.screen === 'BOOT') {
-    ctx.fillStyle = '#141923';
-    ctx.fillRect(0, 0, 320, 240);
-    ctx.strokeStyle = '#f5c542'; ctx.lineWidth = 3;
-    ctx.strokeRect(16, 16, 288, 208);
-    ctx.fillStyle = '#f5c542'; ctx.font = 'bold 24px monospace'; ctx.textAlign = 'center';
-    ctx.fillText(bootTitle(), 160, 112);
-    ctx.fillStyle = '#9aa5b8'; ctx.font = '12px monospace';
-    ctx.fillText(`MODE: ${state.mode}`, 160, 142);
+    ctx.fillStyle = '#151b26'; ctx.fillRect(0, 0, 320, 240);
+    roundRect(18, 18, 284, 204, 16);
+    ctx.strokeStyle = '#f5c542'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.fillStyle = '#f8f5ec'; ctx.font = 'bold 24px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(bootTitle(), 160, 114);
+    ctx.fillStyle = '#f5c542'; ctx.font = 'bold 11px monospace';
+    ctx.fillText(`FIELD DEX • ${caughtCount()}/${totalDexItems()} DISCOVERED`, 160, 144);
   } else if (state.screen === 'VIEWFINDER') {
     drawSimulatedScene(now);
     const pack = DATA.quests[state.packIdx];
     const target = pack.items[state.targetIdx];
-    const sp = DATA.pak.sprites[target.spriteId];
+    const cardImg = getCardImage(target);
 
     if (state.mode === 'FILM_ROLL') {
-      ctx.fillStyle = 'rgba(20,24,33,0.85)';
-      ctx.fillRect(0, 0, 320, 26);
-      ctx.fillStyle = '#f5c542'; ctx.font = 'bold 13px monospace'; ctx.textAlign = 'left';
-      ctx.fillText(`FILM ROLL: ${state.filmCount}/${state.filmLimit}`, 10, 18);
+      ctx.fillStyle = 'rgba(18,22,31,0.88)'; ctx.fillRect(0, 0, 320, 28);
+      ctx.fillStyle = '#f5c542'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left';
+      ctx.fillText(`FILM ROLL  ${String(state.filmCount).padStart(2,'0')} / ${state.filmLimit}`, 12, 18);
     } else if (state.mode === 'EXPLORER' && state.hudEnabled) {
-      // Corner rangefinder brackets (~85% open)
-      ctx.fillStyle = 'rgba(255,255,255,0.85)';
-      [[12,36,16,2],[12,36,2,16],[292,36,16,2],[306,36,2,16],
-       [12,226,16,2],[12,212,2,16],[292,226,16,2],[306,212,2,16]].forEach(r => ctx.fillRect(...r));
-      // Compact 28px top bar
-      ctx.fillStyle = 'rgba(20,24,33,0.9)';
-      ctx.fillRect(0, 0, 320, 28);
-      drawSprite(sp.buf24, 24, 6, 2);
-      ctx.fillStyle = '#ffffff'; ctx.font = 'bold 14px monospace'; ctx.textAlign = 'left';
-      ctx.fillText(target.label, 36, 19);
-      // 5 progress stars
-      for (let i = 0; i < 5; i++) {
-        ctx.fillStyle = (state.stars & (1 << i)) ? '#f5c542' : '#5d6d7e';
-        ctx.font = '16px sans-serif';
-        ctx.fillText((state.stars & (1 << i)) ? '★' : '○', 214 + i * 20, 20);
+      // Corner rangefinder brackets (~85% unobstructed live scene)
+      ctx.fillStyle = 'rgba(255,255,255,0.88)';
+      [[12,38,14,2],[12,38,2,14],[294,38,14,2],[306,38,2,14],
+       [12,226,14,2],[12,214,2,14],[294,226,14,2],[306,214,2,14]].forEach(r => ctx.fillRect(...r));
+      // Compact 30px top bar
+      ctx.fillStyle = 'rgba(18,22,31,0.92)'; ctx.fillRect(0, 0, 320, 30);
+      let labelX = 10;
+      if (cardImg) {
+        roundRect(6, 3, 24, 24, 5);
+        ctx.save(); ctx.clip(); ctx.drawImage(cardImg, 6, 3, 24, 24); ctx.restore();
+        labelX = 36;
+      } else {
+        // No SD photo -> clean color dot only, no ugly placeholder art
+        ctx.fillStyle = target.swatch;
+        ctx.beginPath(); ctx.arc(16, 15, 7, 0, Math.PI * 2); ctx.fill();
+        labelX = 29;
       }
-      // 2s Peek Card
+      ctx.fillStyle = '#f8f5ec'; ctx.font = 'bold 13px system-ui, sans-serif'; ctx.textAlign = 'left';
+      ctx.fillText(`#${String(target.dexId).padStart(2,'0')} ${target.label}`, labelX, 19);
+
+      // 5 habitat discovery pips on the right
+      for (let i = 0; i < pack.items.length; i++) {
+        const isCaught = Boolean(state.caught[pack.items[i].dexId]);
+        const isActive = i === state.targetIdx;
+        ctx.beginPath();
+        ctx.arc(226 + i * 19, 15, isActive ? 6.5 : 5, 0, Math.PI * 2);
+        ctx.fillStyle = isCaught ? '#f5c542' : '#3a475e';
+        ctx.fill();
+        if (isActive) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.stroke(); }
+      }
+
+      // 2s Peek Card (real picture-book/photo card if on SD; clean label card if absent)
       if (now < state.peekUntil) {
-        ctx.fillStyle = 'rgba(20,24,33,0.95)';
-        ctx.fillRect(104, 60, 112, 118);
-        ctx.strokeStyle = target.swatch; ctx.lineWidth = 3;
-        ctx.strokeRect(104, 60, 112, 118);
-        drawSprite(sp.buf64, 64, 128, 70);
-        ctx.fillStyle = '#ffffff'; ctx.font = 'bold 18px monospace'; ctx.textAlign = 'center';
-        ctx.fillText(target.label, 160, 164);
+        if (cardImg) {
+          roundRect(96, 48, 128, 144, 14);
+          ctx.fillStyle = '#f8f5ec'; ctx.fill();
+          ctx.strokeStyle = target.swatch; ctx.lineWidth = 3; ctx.stroke();
+          roundRect(108, 58, 104, 96, 8);
+          ctx.save(); ctx.clip(); ctx.drawImage(cardImg, 108, 58, 104, 96); ctx.restore();
+          ctx.fillStyle = '#151b26'; ctx.font = 'bold 17px system-ui, sans-serif'; ctx.textAlign = 'center';
+          ctx.fillText(target.label, 160, 178);
+        } else {
+          // Cleanly omits picture when absent on SD card
+          roundRect(88, 92, 144, 56, 14);
+          ctx.fillStyle = '#f8f5ec'; ctx.fill();
+          ctx.strokeStyle = target.swatch; ctx.lineWidth = 3; ctx.stroke();
+          ctx.fillStyle = '#151b26'; ctx.font = 'bold 18px system-ui, sans-serif'; ctx.textAlign = 'center';
+          ctx.fillText(`#${String(target.dexId).padStart(2,'0')} ${target.label}`, 160, 126);
+        }
       }
-      // 1.5s GOT IT! toast
+
+      // 1.5s Discovery / Upgraded Shot toast
       if (now < state.toastUntil) {
-        ctx.fillStyle = '#2ecc71';
-        ctx.fillRect(96, 192, 128, 28);
-        ctx.fillStyle = '#12161f'; ctx.font = 'bold 15px monospace'; ctx.textAlign = 'center';
-        ctx.fillText('GOT IT! ★', 160, 211);
+        roundRect(74, 194, 172, 28, 14);
+        ctx.fillStyle = '#2ecc71'; ctx.fill();
+        ctx.fillStyle = '#101622'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(state.toastText, 160, 212);
       }
     }
-  } else if (state.screen === 'BOARD') {
+  } else if (state.screen === 'DEX') {
     const pack = DATA.quests[state.packIdx];
-    ctx.fillStyle = '#141923'; ctx.fillRect(0, 0, 320, 240);
-    ctx.fillStyle = '#f5c542'; ctx.font = 'bold 13px monospace'; ctx.textAlign = 'left';
-    ctx.fillText(`${bootTitle()} • ${pack.name}`, 12, 20);
+    ctx.fillStyle = '#141a26'; ctx.fillRect(0, 0, 320, 240);
+    ctx.fillStyle = '#f8f5ec'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(`FIELD DEX • ${pack.name}`, 12, 20);
+    ctx.fillStyle = '#f5c542'; ctx.textAlign = 'right';
+    ctx.fillText(`${caughtCount()}/${totalDexItems()} CAUGHT`, 308, 20);
+
     for (let i = 0; i < 6; i++) {
       const col = i % 3, row = Math.floor(i / 3);
-      const x = 14 + col * 100, y = 32 + row * 100;
-      if (i < 5) {
+      const x = 12 + col * 100, y = 30 + row * 100;
+      if (i < pack.items.length) {
         const it = pack.items[i];
-        const done = (state.stars & (1 << i)) !== 0;
-        ctx.fillStyle = done ? '#1f2b22' : '#1b2130';
-        ctx.fillRect(x, y, 92, 90);
-        ctx.strokeStyle = done ? '#f5c542' : '#3a465e'; ctx.lineWidth = 2;
-        ctx.strokeRect(x, y, 92, 90);
-        drawSprite(DATA.pak.sprites[it.spriteId].buf64, 64, x + 14, y + 4, !done);
-        ctx.fillStyle = done ? '#f5c542' : '#9aa5b8'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center';
-        ctx.fillText(it.label, x + 46, y + 83);
+        const entry = state.caught[it.dexId];
+        const refImg = getCardImage(it);
+        roundRect(x, y, 94, 92, 10);
+        ctx.fillStyle = entry ? '#f8f5ec' : '#1d2536';
+        ctx.fill();
+        ctx.lineWidth = entry ? 2.5 : 1.2;
+        ctx.strokeStyle = entry ? '#f5c542' : '#32405a';
+        ctx.stroke();
+
+        if (entry && entry.thumb) {
+          roundRect(x + 7, y + 6, 80, 60, 6);
+          ctx.save(); ctx.clip(); ctx.drawImage(entry.thumb, x + 7, y + 6, 80, 60); ctx.restore();
+        } else if (refImg) {
+          roundRect(x + 17, y + 6, 60, 60, 6);
+          ctx.save(); ctx.globalAlpha = 0.45; ctx.clip(); ctx.drawImage(refImg, x + 17, y + 6, 60, 60); ctx.restore();
+        } else {
+          ctx.fillStyle = it.swatch;
+          ctx.beginPath(); ctx.arc(x + 47, y + 36, 14, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = entry ? '#151b26' : '#9aa6ba';
+        ctx.font = 'bold 10px system-ui, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(`#${String(it.dexId).padStart(2,'0')} ${it.label}`, x + 47, y + 83);
       } else {
-        const allDone = state.stars === 0x1F;
-        ctx.fillStyle = allDone ? '#3a2f12' : '#1b2130';
-        ctx.fillRect(x, y, 92, 90);
-        ctx.strokeStyle = allDone ? '#f5c542' : '#3a465e'; ctx.lineWidth = 2;
-        ctx.strokeRect(x, y, 92, 90);
-        ctx.fillStyle = '#f5c542'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center';
-        ctx.fillText(allDone && state.games === 'QUEST_REWARD' ? 'ARCADE' : 'STARS', x + 46, y + 40);
-        ctx.fillText(allDone && state.games === 'QUEST_REWARD' ? 'UNLOCKED!' : `${state.stars.toString(2).replace(/0/g,'').length}/5 ★`, x + 46, y + 60);
+        roundRect(x, y, 94, 92, 10);
+        ctx.fillStyle = '#1e293d'; ctx.fill();
+        ctx.strokeStyle = '#3b4e70'; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.fillStyle = '#f5c542'; ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('HABITAT', x + 47, y + 36);
+        ctx.fillStyle = '#f8f5ec'; ctx.font = 'bold 12px system-ui, sans-serif';
+        ctx.fillText(pack.name, x + 47, y + 54);
+        ctx.fillStyle = '#9aa6ba'; ctx.font = '10px system-ui, sans-serif';
+        ctx.fillText('Click Pack →', x + 47, y + 74);
       }
     }
   } else if (state.screen === 'MENU') {
-    ctx.fillStyle = '#141923'; ctx.fillRect(0, 0, 320, 240);
-    ctx.fillStyle = '#f5c542'; ctx.font = 'bold 14px monospace'; ctx.textAlign = 'center';
-    ctx.fillText(bootTitle(), 160, 34);
-    const items = ['SHOOT', 'QUEST', 'ALBUM', 'MUSIC'];
-    if (state.games === 'OPEN' || (state.games === 'QUEST_REWARD' && state.stars === 0x1F)) {
-      items.push('ARCADE ★');
-    }
-    items.forEach((lbl, i) => {
-      const x = 18 + (i % 4) * 74, y = i < 4 ? 76 : 148;
-      ctx.fillStyle = '#242f45'; ctx.fillRect(x, y, 66, 56);
-      ctx.strokeStyle = '#f5c542'; ctx.strokeRect(x, y, 66, 56);
-      ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace';
-      ctx.fillText(lbl, x + 33, y + 33);
+    ctx.fillStyle = '#141a26'; ctx.fillRect(0, 0, 320, 240);
+    // Top status pill
+    ctx.fillStyle = '#1e2738'; ctx.fillRect(0, 0, 320, 28);
+    ctx.fillStyle = '#f8f5ec'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(bootTitle(), 12, 18);
+    ctx.fillStyle = '#f5c542'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'right';
+    ctx.fillText(`SD • DEX ${caughtCount()}/${totalDexItems()}`, 308, 18);
+
+    const tiles = [
+      { key: 'shoot', label: 'SHOOT' },
+      { key: 'quest', label: 'FIELD DEX' },
+      { key: 'album', label: 'ALBUM' },
+      { key: 'music', label: 'MUSIC' },
+    ];
+    if (state.games === 'OPEN') tiles.push({ key: 'arcade', label: 'GAMES' });
+
+    const cols = tiles.length <= 4 ? 2 : 3;
+    const tw = cols === 2 ? 132 : 92;
+    const th = 78;
+    const gap = 12;
+    const startX = (320 - (cols * tw + (cols - 1) * gap)) / 2;
+    tiles.forEach((t, i) => {
+      const col = i % cols, row = Math.floor(i / cols);
+      drawMenuTile(startX + col * (tw + gap), 42 + row * (th + 10), tw, th, t.key, t.label, i === state.menuSel);
     });
-    ctx.fillStyle = '#7f8ea8'; ctx.font = '10px monospace';
-    ctx.fillText('Hold Shutter 3s for Parent Settings', 160, 224);
   } else if (state.screen === 'PARENT') {
-    ctx.fillStyle = '#1a1626'; ctx.fillRect(0, 0, 320, 240);
-    ctx.fillStyle = '#f5c542'; ctx.font = 'bold 14px monospace'; ctx.textAlign = 'left';
-    ctx.fillText('PARENT SETTINGS (UNLOCKED)', 14, 24);
-    ctx.fillStyle = '#fff'; ctx.font = '12px monospace';
-    ctx.fillText(`OWNER : ${state.owner || '(FIELD CAM)'}`, 18, 58);
-    ctx.fillText(`MODE  : ${state.mode}`, 18, 82);
-    ctx.fillText(`GAMES : ${state.games}`, 18, 106);
-    ctx.fillText(`PHOTO : NATIVE 640x480`, 18, 130);
-    ctx.fillText(`SOUND : SOFT SHUTTER`, 18, 154);
-    ctx.fillStyle = '#2ecc71';
-    ctx.fillText('Use right panel or press Menu to exit', 18, 214);
+    ctx.fillStyle = '#171b28'; ctx.fillRect(0, 0, 320, 240);
+    ctx.fillStyle = '#252c40'; ctx.fillRect(0, 0, 320, 30);
+    ctx.fillStyle = '#f5c542'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText('PARENT SETTINGS (UNLOCKED)', 12, 19);
+    const rows = [
+      ['OWNER NAME', state.owner || 'FIELD CAM (DEFAULT)'],
+      ['CAMERA MODE', state.mode],
+      ['GAMES POLICY', state.games],
+      ['PHOTO SIZE', 'NATIVE 640×480'],
+      ['SOUND', 'SOFT SHUTTER'],
+    ];
+    rows.forEach(([k, v], i) => {
+      const y = 42 + i * 32;
+      roundRect(12, y, 296, 26, 6);
+      ctx.fillStyle = '#1f2738'; ctx.fill();
+      ctx.fillStyle = '#9aa6ba'; ctx.font = 'bold 10px system-ui, sans-serif'; ctx.textAlign = 'left';
+      ctx.fillText(k, 20, y + 17);
+      ctx.fillStyle = '#f8f5ec'; ctx.textAlign = 'right';
+      ctx.fillText(v, 300, y + 17);
+    });
   }
 
-  // Parent hold progress ring
   if (state.holdStart > 0) {
     const elapsed = now - state.holdStart;
     if (elapsed >= 3000) {
-      state.holdStart = 0;
-      state.screen = 'PARENT';
-      beep(880, 0.15);
+      state.holdStart = 0; state.screen = 'PARENT'; beep(880, 0.14);
     } else if (elapsed > 600) {
       const pct = (elapsed - 600) / 2400;
-      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(80, 210, 160, 14);
-      ctx.fillStyle = '#f5c542'; ctx.fillRect(82, 212, Math.floor(156 * pct), 10);
+      roundRect(80, 212, 160, 14, 7);
+      ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fill();
+      roundRect(82, 214, Math.max(8, Math.floor(156 * pct)), 10, 5);
+      ctx.fillStyle = '#f5c542'; ctx.fill();
     }
   }
   requestAnimationFrame(render);
 }
 
+function captureThumbnail() {
+  const tmp = document.createElement('canvas');
+  tmp.width = 80; tmp.height = 60;
+  tmp.getContext('2d').drawImage(canvas, 0, 0, 80, 60);
+  const im = new Image(); im.src = tmp.toDataURL('image/png');
+  return im;
+}
+
 document.getElementById('btnShutter').onclick = () => {
   if (state.screen !== 'VIEWFINDER') { state.screen = 'VIEWFINDER'; return; }
-  beep(520, 0.07);
+  beep(520, 0.06);
   if (state.mode === 'FILM_ROLL') {
     if (state.filmCount < state.filmLimit) state.filmCount++;
     return;
   }
   if (state.mode === 'EXPLORER') {
-    state.stars |= (1 << state.targetIdx);
+    const pack = DATA.quests[state.packIdx];
+    const target = pack.items[state.targetIdx];
+    const wasCaught = Boolean(state.caught[target.dexId]);
+    state.caught[target.dexId] = { thumb: captureThumbnail() };
+    state.toastText = wasCaught ? `UPGRADED #${String(target.dexId).padStart(2,'0')} ${target.label}!` : `NEW ENTRY #${String(target.dexId).padStart(2,'0')} ${target.label}!`;
     state.toastUntil = performance.now() + 1500;
-    if (state.stars === 0x1F) beep(987, 0.22);
-    for (let s = 1; s <= 5; s++) {
-      const cand = (state.targetIdx + s) % 5;
-      if (!(state.stars & (1 << cand))) { state.targetIdx = cand; break; }
-    }
+    if (!wasCaught) beep(784, 0.14);
   }
 };
-document.getElementById('btnPeek').onclick = () => {
-  state.screen = 'VIEWFINDER';
-  state.peekUntil = performance.now() + 2000;
-  beep(660, 0.05);
+document.getElementById('btnPeek').onclick = () => { state.screen = 'VIEWFINDER'; state.peekUntil = performance.now() + 2000; beep(640, 0.05); };
+document.getElementById('btnUp').onclick = () => {
+  if (state.screen === 'MENU') { state.menuSel = (state.menuSel + 3) % 4; return; }
+  state.targetIdx = (state.targetIdx + 4) % 5;
 };
-document.getElementById('btnUp').onclick = () => { state.targetIdx = (state.targetIdx + 4) % 5; };
-document.getElementById('btnDown').onclick = () => { state.targetIdx = (state.targetIdx + 1) % 5; };
+document.getElementById('btnDown').onclick = () => {
+  if (state.screen === 'MENU') { state.menuSel = (state.menuSel + 1) % 4; return; }
+  state.targetIdx = (state.targetIdx + 1) % 5;
+};
 document.getElementById('btnLeft').onclick = () => { state.hudEnabled = !state.hudEnabled; };
 document.getElementById('btnMenu').onclick = () => { state.screen = state.screen === 'MENU' ? 'VIEWFINDER' : 'MENU'; };
-document.getElementById('btnBoard').onclick = () => { state.screen = state.screen === 'BOARD' ? 'VIEWFINDER' : 'BOARD'; };
+document.getElementById('btnDex').onclick = () => { state.screen = state.screen === 'DEX' ? 'VIEWFINDER' : 'DEX'; };
 
 const btnParent = document.getElementById('btnParent');
 btnParent.onmousedown = () => { state.holdStart = performance.now(); };
@@ -407,9 +537,10 @@ document.getElementById('ownerInput').oninput = (e) => {
 };
 document.getElementById('modeSelect').onchange = (e) => { state.mode = e.target.value; updateConfigPreview(); };
 document.getElementById('gamesSelect').onchange = (e) => { state.games = e.target.value; updateConfigPreview(); };
-packSel.onchange = (e) => { state.packIdx = Number(e.target.value); state.stars = 0; state.targetIdx = 0; };
-document.getElementById('btnReset').onclick = () => { state.stars = 0; state.filmCount = 0; state.targetIdx = 0; };
-document.getElementById('btnBoot').onclick = () => { state.screen = 'BOOT'; state.bootUntil = performance.now() + 1200; };
+packSel.onchange = (e) => { state.packIdx = Number(e.target.value); state.targetIdx = 0; };
+document.getElementById('sdCardsToggle').onchange = (e) => { state.sdHasCards = e.target.checked; };
+document.getElementById('btnReset').onclick = () => { state.caught = {}; state.filmCount = 0; state.targetIdx = 0; };
+document.getElementById('btnBoot').onclick = () => { state.screen = 'BOOT'; state.bootUntil = performance.now() + 1100; };
 
 window.addEventListener('keydown', (e) => {
   if (document.activeElement.tagName === 'INPUT') return;
@@ -419,7 +550,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'ArrowDown') document.getElementById('btnDown').click();
   if (e.code === 'ArrowLeft') document.getElementById('btnLeft').click();
   if (e.key === 'm' || e.key === 'M') document.getElementById('btnMenu').click();
-  if (e.key === 'b' || e.key === 'B') document.getElementById('btnBoard').click();
+  if (e.key === 'b' || e.key === 'B') document.getElementById('btnDex').click();
 });
 
 updateConfigPreview();
@@ -432,19 +563,24 @@ requestAnimationFrame(render);
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate FieldCam CFW Studio HTML simulator")
-    parser.add_argument("--pak", type=Path, required=True)
     parser.add_argument("--quests", type=Path, required=True)
+    parser.add_argument("--menu-dir", type=Path, required=False, default=Path("assets/menu"))
+    parser.add_argument("--cards-dir", type=Path, required=False, default=Path("assets/cards"))
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
 
     payload = {
-        "pak": load_pak(args.pak),
         "quests": load_quests(args.quests),
+        "menuIcons": load_menu_icons(args.menu_dir),
+        "cardImages": load_card_images(args.cards_dir),
     }
     html = HTML_TEMPLATE.replace("__PAYLOAD_JSON__", json.dumps(payload))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(html, encoding="utf-8")
-    print(f"Built interactive simulator: {args.out} ({len(html):,} bytes)")
+    print(
+        f"Built interactive simulator: {args.out} "
+        f"({len(payload['menuIcons'])} menu icons, {len(payload['cardImages']) // 2} SD cards)"
+    )
     return 0
 
 

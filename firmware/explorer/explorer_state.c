@@ -18,7 +18,7 @@ void fc_state_init_default(fieldcam_state_t *st) {
     st->magic           = FC_STATE_MAGIC;
     st->version         = FC_STATE_VERSION;
     st->camera_mode     = FC_MODE_EXPLORER;
-    st->game_policy     = FC_GAMES_QUEST_REWARD;
+    st->game_policy     = FC_GAMES_HIDDEN_HOLD;
     st->photo_res       = FC_RES_NATIVE_VGA;
     st->sound_profile   = FC_SOUND_SOFT;
     st->creative_look   = FC_LOOK_NATURAL;
@@ -51,62 +51,55 @@ bool fc_state_validate(const fieldcam_state_t *st) {
         st->creative_look >= FC_LOOK_COUNT) {
         return false;
     }
-    if (st->active_target_idx >= FC_QUEST_TARGETS) {
+    if (st->active_target_idx >= FC_PACK_TARGETS) {
         return false;
     }
     return st->checksum == fc_state_compute_checksum(st);
 }
 
-uint8_t fc_state_star_count(const fieldcam_state_t *st) {
+bool fc_state_is_dex_caught(const fieldcam_state_t *st, uint8_t dex_entry_id) {
+    if (dex_entry_id >= FC_DEX_MAX_ITEMS) {
+        return false;
+    }
+    return (st->dex_caught_mask & (1u << dex_entry_id)) != 0;
+}
+
+uint8_t fc_state_dex_caught_count(const fieldcam_state_t *st) {
     uint8_t count = 0;
-    for (uint8_t i = 0; i < FC_QUEST_TARGETS; ++i) {
-        if (st->star_mask & (uint8_t)(1u << i)) {
+    for (uint8_t i = 0; i < FC_DEX_MAX_ITEMS; ++i) {
+        if (st->dex_caught_mask & (1u << i)) {
             count++;
         }
     }
     return count;
 }
 
-bool fc_state_record_capture(fieldcam_state_t *st) {
-    bool newly_completed_quest = false;
-
+fc_capture_result_t fc_state_record_capture(fieldcam_state_t *st, uint8_t dex_entry_id) {
     if (st->camera_mode == FC_MODE_FILM_ROLL) {
         if (st->film_roll_count < st->film_roll_limit) {
             st->film_roll_count++;
             st->total_photos_taken++;
         }
         fc_state_seal(st);
-        return false;
+        return FC_CAPTURE_PLAIN;
     }
 
     st->total_photos_taken++;
-    if (st->camera_mode == FC_MODE_EXPLORER && st->active_target_idx < FC_QUEST_TARGETS) {
-        uint8_t prev_mask = st->star_mask;
-        st->star_mask |= (uint8_t)(1u << st->active_target_idx);
-        if (prev_mask != FC_ALL_STARS_MASK && st->star_mask == FC_ALL_STARS_MASK) {
-            st->quests_completed++;
-            newly_completed_quest = true;
-            if (st->game_policy == FC_GAMES_QUEST_REWARD) {
-                st->arcade_unlocked = 1;
-            }
-        }
-        /* Advance to next uncaptured target if one exists */
-        for (uint8_t step = 1; step <= FC_QUEST_TARGETS; ++step) {
-            uint8_t cand = (uint8_t)((st->active_target_idx + step) % FC_QUEST_TARGETS);
-            if (!(st->star_mask & (uint8_t)(1u << cand))) {
-                st->active_target_idx = cand;
-                break;
-            }
-        }
+    if (st->camera_mode == FC_MODE_EXPLORER && dex_entry_id < FC_DEX_MAX_ITEMS) {
+        uint32_t bit = 1u << dex_entry_id;
+        bool already_caught = (st->dex_caught_mask & bit) != 0;
+        st->dex_caught_mask |= bit;
+        fc_state_seal(st);
+        return already_caught ? FC_CAPTURE_UPGRADED_SHOT : FC_CAPTURE_NEW_DISCOVERY;
     }
+
     fc_state_seal(st);
-    return newly_completed_quest;
+    return FC_CAPTURE_PLAIN;
 }
 
-void fc_state_reset_quest(fieldcam_state_t *st) {
-    st->star_mask         = 0;
+void fc_state_reset_dex(fieldcam_state_t *st) {
+    st->dex_caught_mask   = 0;
     st->active_target_idx = 0;
-    st->arcade_unlocked   = 0;
     fc_state_seal(st);
 }
 
@@ -128,7 +121,6 @@ void fc_state_set_owner_name(fieldcam_state_t *st, const char *name) {
             st->owner_name[dst++] = up;
         }
     }
-    /* Trim trailing spaces */
     while (dst > 0 && st->owner_name[dst - 1] == ' ') {
         st->owner_name[--dst] = '\0';
     }
@@ -149,7 +141,6 @@ void fc_state_format_boot_title(const fieldcam_state_t *st, char *out, size_t ou
         out[i] = '\0';
         return;
     }
-    /* Format "<NAME>'S CAM" */
     size_t pos = 0;
     for (size_t i = 0; st->owner_name[i] != '\0' && pos + 1 < out_len; ++i) {
         out[pos++] = st->owner_name[i];
@@ -217,7 +208,6 @@ void fc_state_apply_config_txt(fieldcam_state_t *st, const char *config_text) {
             else if (str_eq(val, "STOCK_MENU")) st->camera_mode = FC_MODE_STOCK_MENU;
         } else if (str_eq(key, "GAMES")) {
             if (str_eq(val, "HIDDEN_HOLD")) st->game_policy = FC_GAMES_HIDDEN_HOLD;
-            else if (str_eq(val, "QUEST_REWARD")) st->game_policy = FC_GAMES_QUEST_REWARD;
             else if (str_eq(val, "LOCKED_OFF")) st->game_policy = FC_GAMES_LOCKED_OFF;
             else if (str_eq(val, "OPEN")) st->game_policy = FC_GAMES_OPEN;
         } else if (str_eq(key, "PHOTO_RES")) {

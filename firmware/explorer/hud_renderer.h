@@ -25,10 +25,12 @@ typedef struct {
     uint32_t toast_until_ms;
     bool     peek_visible;
     bool     toast_visible;
+    bool     active_target_has_photo; /* False when SD lacks a real photo -> omit image cleanly */
     uint32_t pixels_written_last_frame;
 } fc_hud_t;
 
 void fc_hud_init(fc_hud_t *hud);
+void fc_hud_set_target_has_photo(fc_hud_t *hud, bool has_photo);
 void fc_hud_trigger_peek(fc_hud_t *hud, uint32_t now_ms);
 void fc_hud_trigger_capture_toast(fc_hud_t *hud, uint32_t now_ms);
 void fc_hud_mark_dirty(fc_hud_t *hud, uint32_t mask);

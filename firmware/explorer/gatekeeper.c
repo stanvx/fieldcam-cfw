@@ -62,13 +62,7 @@ bool fc_gatekeeper_can_open_games(
     if (parent_override_active) {
         return true;
     }
-    if (st->game_policy == FC_GAMES_OPEN) {
-        return true;
-    }
-    if (st->game_policy == FC_GAMES_QUEST_REWARD && st->arcade_unlocked) {
-        return true;
-    }
-    return false;
+    return st->game_policy == FC_GAMES_OPEN;
 }
 
 bool fc_gatekeeper_can_open_parent_settings(bool parent_override_active) {

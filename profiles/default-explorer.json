@@ -13,7 +13,7 @@
     "creative_look": "NATURAL"
   },
   "gatekeeper": {
-    "game_policy": "QUEST_REWARD",
+    "game_policy": "HIDDEN_HOLD",
     "parent_hold_ms": 3000,
     "lock_destructive_settings": true
   },

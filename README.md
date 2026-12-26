@@ -10,7 +10,7 @@ Designed to turn cheap white-label kids' cameras into calm, fast, customizable e
 2. **On-Device Parent Settings & `/EXPLORER/CONFIG.TXT`:** Locked behind a 3-second parent hold combo, parents can customize everything right on the camera (or drop a plain-text `CONFIG.TXT` on the SD card):
    - **Owner Name & Boot Banner** (e.g., `SAM'S CAM`, `EXPLORER` — editable via D-pad letter picker or `CONFIG.TXT`, persisted in `STATE.BIN`)
    - **Camera Mode:** `EXPLORER` (instant viewfinder + Quest HUD), `POINT_AND_SHOOT` (pure toddler-friendly viewfinder), `FILM_ROLL` (24-shot screen-free mystery roll), or `STOCK_MENU` (4-icon ribbon)
-   - **Games Policy:** `HIDDEN_HOLD` (3s parent override), `QUEST_REWARD` (5-star quest completion unlocks Arcade Star + parent override), `LOCKED_OFF`, or `OPEN`
+   - **Games Policy (Decoupled from Photography):** `HIDDEN_HOLD` (3s parent override), `LOCKED_OFF`, or `OPEN` — photography uses a Pokémon Snap-style **Field Dex** collection (`#01 LEAF`, `#02 BUG`, etc.) where kids collect and upgrade their own real photos instead of cheesing a reward unlock
    - **Photo & Sound:** `NATIVE_VGA` (640×480, kills fake megapixel upscaling) vs `CLEAN_2X` (1280×960); `SOFT_SHUTTER` vs `SILENT` vs `STOCK`; creative look presets (`NATURAL`, `WARM_FILM`, `RETRO_BW`)
 3. **Zero-Stutter Architecture:** Built for ~100 MHz, 2 MiB RAM, 8 KiB I/D-cache hardware — event-driven dirty-rect 320×240 OSD, flat O(1) `ASSETS.PAK` sprites, instant `80×60` `.THM` Quest Board thumbnails, atomic checksummed 512-byte `STATE.BIN`, and a `< 15 KiB` embedded flash fallback pack when no SD card is inserted.
 

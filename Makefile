@@ -27,8 +27,9 @@ quests: assets
 
 studio: quests
 	$(PYTHON) studio/build_studio.py \
-		--pak build/ASSETS.PAK \
 		--quests build/QUESTS.TXT \
+		--menu-dir assets/menu \
+		--cards-dir assets/cards \
 		--out build/studio.html
 
 build: studio
