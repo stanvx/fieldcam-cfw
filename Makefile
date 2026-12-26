@@ -50,11 +50,18 @@ build: studio color-lut
 		firmware/explorer/ux_features.c \
 		tests/test_ux_features.c \
 		-o build/test_ux_features
+	$(CC) $(CFLAGS) -Ifirmware/capture \
+		firmware/capture/sharpness_gate.c \
+		firmware/capture/osd_clut.c \
+		firmware/capture/synth_audio.c \
+		tests/test_capture.c \
+		-o build/test_capture
 
 c-tests: build
 	./build/test_explorer
 	./build/test_color_engine
 	./build/test_ux_features
+	./build/test_capture
 
 py-tests: build
 	$(PYTHON) -m unittest discover -s tests -v

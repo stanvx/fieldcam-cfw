@@ -65,7 +65,8 @@ fieldcam-cfw/
 ├── docs/                   # Hardware recon, 5-repo synthesis, UX spec, Color Lab, 2026 optimization audit
 ├── firmware/
 │   ├── explorer/           # Strict C99 state, 44x dirty-rect HUD, gatekeeper, ergonomics & stop-motion
-│   └── color_engine/       # Strict C99 64-pixel NV21 YUV color-sensing engine & dual BT.601 LUTs
+│   ├── color_engine/       # Strict C99 64-pixel NV21 YUV color-sensing engine & dual BT.601 LUTs
+│   └── capture/            # Strict C99 VGA psychovisual DQT, Laplacian sharpness gate, 48B shake, CLUT & PCM synth
 ├── quests/                 # Habitat packs + 120-entry master catalog (catalog_120.json)
 ├── studio/                 # Interactive 320x240 browser simulator
 ├── tools/                  # Unified fieldcam.py CLI, device probe/loader, analyzer, Oklab packer, journal exporter
