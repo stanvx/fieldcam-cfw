@@ -190,12 +190,12 @@ def render_main_menu_aligned(menu_dir: Path) -> Image.Image:
     # Stock 2x3 cell centers measured from 041_0x149fb0_320x240.jpg:
     # Columns x=60, 160, 260; Rows y=74, 174
     cells = [
-        (60,  74, "shoot.png",    "SHOOT"),
-        (160, 74, None,           "VIDEO"),  # Distinct coral camcorder!
-        (260, 74, "album.png",    "ALBUM"),
-        (60,  174, "settings.png", "SETTINGS"),
-        (160, 174, "arcade.png",   "PLAY"),
-        (260, 174, "music.png",    "MUSIC"),
+        (60,  74, "shoot.png",           "SHOOT"),
+        (160, 74, "video_camcorder.png", "VIDEO"),
+        (260, 74, "album.png",           "ALBUM"),
+        (60,  174, "settings.png",       "SETTINGS"),
+        (160, 174, "arcade.png",         "PLAY"),
+        (260, 174, "music.png",          "MUSIC"),
     ]
     font_lbl = load_font(11)
     for cx, cy, fname, label in cells:
@@ -206,14 +206,10 @@ def render_main_menu_aligned(menu_dir: Path) -> Image.Image:
             outline=(68, 82, 106),
             width=2,
         )
-        if fname is None:
-            icon = draw_unmistakable_camcorder(56)
-            im.paste(icon, (cx - 28, cy - 37), icon)
-        else:
-            p = menu_dir / fname
-            if p.is_file():
-                icon = Image.open(p).convert("RGBA").resize((54, 54), Image.Resampling.LANCZOS)
-                im.paste(icon, (cx - 27, cy - 36), icon)
+        p = menu_dir / fname
+        if p.is_file():
+            icon = Image.open(p).convert("RGBA").resize((54, 54), Image.Resampling.LANCZOS)
+            im.paste(icon, (cx - 27, cy - 36), icon)
         d.text((cx, cy + 29), label, fill=(248, 246, 240), anchor="mm", font=font_lbl)
     return im
 
@@ -300,6 +296,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build complete Tier 1 v2 DestBin.bin for XYX-4M")
     parser.add_argument("--stock", type=Path, default=Path("firmware/dumps/xyx4m_stock_original.bin"))
     parser.add_argument("--menu-dir", type=Path, default=Path("assets/menu"))
+    parser.add_argument("--screens-dir", type=Path, default=Path("assets/screens"))
     parser.add_argument("--frames-dir", type=Path, default=Path("assets/frames"))
     parser.add_argument("--sounds-dir", type=Path, default=Path("assets/sounds"))
     parser.add_argument("--title", default="FIELD CAM", help="Boot splash title (max 14 chars)")
@@ -316,14 +313,14 @@ def main(argv: list[str] | None = None) -> int:
     args.preview_dir.mkdir(parents=True, exist_ok=True)
 
     replacements: dict[str, Image.Image] = {
-        "boot_splash": render_boot_splash(args.menu_dir, args.title.upper()[:14]),
+        "boot_splash": Image.open(args.screens_dir / "boot_splash.png").convert("RGB"),
         "main_menu":   render_main_menu_aligned(args.menu_dir),
         "music_bg":    render_music_bg(args.menu_dir),
         "settings_bg": render_settings_bg(),
         "games_bg":    render_games_bg(),
         "tetris_bg":   render_tetris_bg(),
-        "usb_screen":  render_usb_screen(),
-        "battery_low": render_battery_low(),
+        "usb_screen":  Image.open(args.screens_dir / "usb_connected.png").convert("RGB"),
+        "battery_low": Image.open(args.screens_dir / "battery_low.png").convert("RGB"),
         "frame_01":    render_frame_640(args.frames_dir / "01_polaroid.png"),
         "frame_02":    render_frame_640(args.frames_dir / "02_field_journal.png"),
         "frame_03":    render_frame_640(args.frames_dir / "03_botanical.png"),
