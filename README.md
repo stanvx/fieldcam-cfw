@@ -2,6 +2,8 @@
 
 **The XYX-4M build is awaiting hardware validation.** [Trial guide and controls](docs/XYX-TRIAL.md) covers the SD-only app, early host compatibility and outstanding device checks. Keep the full updater off the card. The boot menu still opens first. Shoot starts in normal camera mode. Choose Field Dex for hunts.
 
+**Field Dex** offers five optional pictures each week. [Browse all 120](docs/XYX-TRIAL.md#field-dex) across twelve habitats at any time. Weekly stars reset on Monday. Lifetime finds and photos stay on the SD card.
+
 <p align="center">
   <img src="docs/design/mocks/01_main_menu.png" width="320" alt="FieldCam 6-Mode Enamel Main Menu" />
   <img src="docs/design/mocks/05_styles_and_frames.png" width="320" alt="30x Styles and Transparent Botanical Frame" />
@@ -19,7 +21,7 @@ The images above are design mockups. Run the tests to generate a screen sheet fr
 | --- | --- | --- |
 | **USB Backup & Recon** (`tools/device/`) | **Hardware-verified on `XYX-4M`** | Read-only USB probe (`1908:3283`) + zero-soldering two-pass 4 MiB SPI dump (`Video050Loader` + SHA-256-pinned `ThunderSE.elf`, verified identical reads on Zbit `ZB25VQ32`) |
 | **Tier 1: Complete Studio Theme (`DestBin.bin`)** | **Flashed & verified on `XYX-4M`** | Asset-only resource swap (0 code/header/table bytes changed in the image): studio Boot Splash, 6-icon pixel-aligned Enamel Main Menu, glowing NV21 gold focus ring, USB Connected, Low Battery, Settings, Music, Play/Tetris backdrops, 5 transparent-center 640×480 Photo Frames, and warm 16 kHz acoustic shutter WAV. *(Requires Pillow; see brick & privacy notice below.)* |
-| **Field Journal Exporter** (`tools/journal/`) | **Working today on stock & CFW SD cards** | 100% read-only offline Python stdlib exporter generating a print-ready A4/Letter scrapbook & fridge sticker sheet from `/PHOTO/` or `/QUESTS/` + `STATE.BIN` |
+| **Field Journal Exporter** (`tools/journal/`) | **Working today on stock & CFW SD cards** | 100% read-only offline Python stdlib exporter generating a print-ready A4/Letter scrapbook & fridge sticker sheet from `/PHOTO/` or `/QUESTS/` + `DEX.BIN` or older `STATE.BIN` |
 | **Interactive 320×240 Studio** (`build/studio.html`) | **Working today in any browser** | Test-drive the 6-mode menu, Field Dex, 6 Photo Styles, 5 transparent 30× Frames, missing-SD-card omission, Parent Settings, and live `/EXPLORER/CONFIG.TXT` generation |
 | **Native C99 application** | Host tests with a simulated board | Camera, video, Album, favourites, Music, settings, Field Dex and Colour Lab. JPEG size defaults to 640×480 with optional 2× enlargement. |
 | **XYX-4M v3 host and SD app** | Cross-built, device tests pending | Maps six menu actions to the SD app. Reuses stock camera, filesystem and media services. The device-specific bindings remain experimental. |

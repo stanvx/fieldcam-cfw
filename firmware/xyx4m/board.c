@@ -14,6 +14,9 @@
 
 typedef char check_descriptor[offsetof(xyx_frame_t, stride) == 44 ? 1 : -1];
 
+/* Stock calendar tick at 0x31788 updates seconds since 2000-01-01 at calendar + 8. */
+uint32_t xyx_calendar_seconds(void) { return RAM(uint32_t,0x72ba4); }
+
 xyx_status_t xyx_status(void)
 {
     xyx_status_t st = { SYS(1), SYS(3), SYS(5), RAM(uint8_t,0x74ff4), SYS(96),

@@ -17,6 +17,7 @@ typedef struct {
 } xyx_status_t;
 
 xyx_status_t xyx_status(void);
+uint32_t xyx_calendar_seconds(void);
 void xyx_preview(bool enable);
 xyx_frame_t *xyx_acquire(void);
 void xyx_present(xyx_frame_t *frame);

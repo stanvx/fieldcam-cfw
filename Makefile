@@ -21,7 +21,7 @@ assets:
 quests: assets
 	$(PYTHON) tools/quests/compile_quests.py \
 		--packs-dir quests/packs \
-		--pak build/ASSETS.PAK \
+		--pak build/ASSETS.PAK --catalog quests/catalog_120.json --cards-dir assets/cards \
 		--txt-out build/QUESTS.TXT \
 		--bin-out build/QUESTS.BIN
 

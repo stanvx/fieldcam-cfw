@@ -16,7 +16,7 @@ static int open_file(const char *name,int mode)
 {
     assert(!acquired);
     assert(mode==1 || !strncmp(name,"EXPLORER/",9));
-    if (mode!=1 && fail_write && !strcmp(name,"EXPLORER/STATE.BIN")) return -1;
+    if (mode!=1 && fail_write && !strcmp(name,"EXPLORER/DEX.BIN")) return -1;
     for (int i=0;i<10;i++) if (!files[i]) {
         files[i]=fopen(name,mode==1?"rb":"wb");
         return files[i]?i:-1;
@@ -46,6 +46,8 @@ static const fc_xyx_svc_t service={
     .dcache_wb=cache,.dcache_inval=cache,.malloc_aligned=alloc_mem,
     .free_mem=free,.get_fb=fb,.present=nothing,.stock_games={game,game,game,game}
 };
+static uint32_t calendar;
+uint32_t xyx_calendar_seconds(void) { return calendar; }
 xyx_status_t xyx_status(void) { return hw; }
 void xyx_preview(bool on) { assert(preview!=on); preview=on; }
 xyx_frame_t *xyx_acquire(void)
@@ -171,6 +173,17 @@ static void test_launch(void)
     assert(fc_state_validate(&a->st) && !a->st.photo_res && !strcmp(a->st.owner_name,"SAM"));
     assert(fc_state_is_dex_caught(&a->st,4) && !fc_state_is_dex_caught(&a->st,2));
     assert(!remove("STATE.BIN"));
+    fc_state_init_default(&old);
+    uint8_t *digits=(uint8_t *)&old+offsetof(fieldcam_state_t,photo_ref);
+    for (int i=0;i<87;i++) memcpy(digits+5*i,i?"99999":"00000",5);
+    fc_state_seal(&old);
+    legacy=fopen("EXPLORER/STATE.BAK","wb");
+    assert(legacy && fwrite(&old,1,sizeof old,legacy)==sizeof old);
+    fclose(legacy);
+    init();
+    assert(a->st.photo_ref[0][0]==1 && !a->st.week && !a->st.week_stars);
+    for (int i=1;i<87;i++) assert(!memcmp(a->st.photo_ref[i],"\xa0\x86\x01",3));
+    assert(!a->st.photo_ref[87][0] && !remove("EXPLORER/STATE.BAK"));
     puts("PASS  App launch and exit for all six menu positions on service versions 1, 2 and 3");
 }
 
@@ -233,13 +246,18 @@ static void test_shoot(void)
 static void test_dex(void)
 {
     enter(DEX); draw();
-    assert(a->quests.count==4 && !strcmp(clue(0)->word,"LEAF"));
+    assert(!a->week && a->quests.count==28 && !strcmp(clue(0)->word,"LEAF"));
     snapshot("dex.nv21");
-    for (int i=0;i<4;i++) {
-        for (int j=0;j<5;j++) assert(has_art(j));
-        a->focus=5; ok();
+    press(XYX_EV_LEFT); press(XYX_EV_DOWN); ok();
+    assert(a->browsing);
+    for (unsigned i=0;i<28;i++) {
+        assert(a->pack==i);
+        for (int j=0;j<5;j++) assert(a->card[j][0]);
+        press(XYX_EV_RIGHT);
     }
-    a->focus=0; ok();
+    press(XYX_EV_DOWN); assert(a->pack==6);
+    press(XYX_EV_UP); assert(!a->pack);
+    ok(); ok();
     assert(a->hunt && a->screen==SHOOT && pixels[36*320+12]==COL_GOLD.y);
     press(XYX_EV_RIGHT); assert(a->peek); snapshot("peek.nv21");
     wait_ms(1999); assert(a->peek); wait_ms(1); assert(!a->peek);
@@ -252,11 +270,11 @@ static void test_dex(void)
     fail_write=false; snap();
     assert(caught(0) && !strcmp(a->toast,"NEW FIND") && pixels[14*320+223]==COL_GOLD.y);
     snapshot("found.nv21");
-    uint8_t ref[5]; memcpy(ref,photo_ref(),5);
+    uint8_t ref[3]; memcpy(ref,photo_ref(),3);
     wait_ms(1490); assert(!a->toast);
-    fail_write=true; snap(); assert(!memcmp(ref,photo_ref(),5)); fail_write=false;
+    fail_write=true; snap(); assert(!memcmp(ref,photo_ref(),3)); fail_write=false;
     snap();
-    assert(!strcmp(a->toast,"UPDATED") && memcmp(ref,photo_ref(),5));
+    assert(!strcmp(a->toast,"UPDATED") && memcmp(ref,photo_ref(),3));
     assert(fc_state_dex_caught_count(&a->st)==1);
     for (int i=1;i<5;i++) { press(XYX_EV_DOWN); snap(); assert(caught(i)); }
     assert(fc_state_dex_caught_count(&a->st)==5);
@@ -275,8 +293,115 @@ static void test_dex(void)
     a->target=4; a->hunt=true; enter(SHOOT); press(XYX_EV_RIGHT);
     assert(pixels[94*320+96]==COL_CREAM.y);
     back(); back();
-    puts("PASS  20 clues, Peek, five stars, retake, rollback, recovery, absent card and camera timeout");
+    puts("PASS  120 pictures and four classic packs, Peek, five stars, retake, rollback, recovery, absent card and camera timeout");
 }
+static void test_week(void)
+{
+    const uint32_t monday=851126400u; /* 2026-12-21, local */
+    calendar=monday;
+    enter(DEX); draw();
+    assert(weekly() && a->week==1408 && !strcmp(clue(0)->word,"SWING"));
+    snapshot("week.nv21");
+    bool seen[FC_PHOTO_LINKS+1]={false};
+    for (unsigned week=0;week<24;week++) {
+        make_week(1408+week);
+        unsigned easy=0;
+        for (int j=0;j<5;j++) {
+            for (unsigned k=0;k<DEX_PAGES;k++) if (a->quests.pack[k].clue[j].id==clue(j)->id) {
+                const char *name=a->quests.pack[k].name;
+                easy+=!strncmp(name,"BACKYARD",8) || !strncmp(name,"INDOOR",6) ||
+                      !strncmp(name,"KITCHEN",7) || !strncmp(name,"LIVING",6) ||
+                      !strncmp(name,"TOYS",4) || !strncmp(name,"SHAPES",6);
+            }
+            assert(!seen[clue(j)->id]);
+            seen[clue(j)->id]=true;
+        }
+        assert(easy>=2);
+    }
+    make_week(1408);
+    for (int i=0;i<24;i++) for (int j=0;j<5;j++)
+        assert(seen[a->quests.pack[i].clue[j].id]);
+    press(XYX_EV_LEFT); press(XYX_EV_DOWN); ok();
+    assert(a->browsing && !a->pack);
+    press(XYX_EV_LEFT); assert(weekly());
+    press(XYX_EV_RIGHT); back(); assert(weekly() && !a->browsing);
+    ok(); press(XYX_EV_UP); press(XYX_EV_UP); press(XYX_EV_LEFT);
+    assert(a->browsing && a->pack==16);
+    snapshot("choose.nv21");
+    ok(); ok(); snap(); /* SWING through the free browser also counts this week. */
+    assert(caught(0) && a->st.week_stars==1);
+    back(); back(); assert(weekly() && caught(0)); back(); init(); enter(DEX);
+    assert(weekly() && caught(0));
+    ok(); assert(a->screen==REVIEW && a->media_ok);
+    ok(); press(XYX_EV_DOWN);
+    assert(!strcmp(clue(1)->word,"DIGGER") && clue(1)->id==121);
+    fail_write=true; snap(); fail_write=false; assert(!caught(1));
+    for (int j=1;j<5;j++) {
+        snap(); assert(caught(j));
+        if (j<4) press(XYX_EV_DOWN);
+    }
+    assert(!strcmp(a->toast,"5 STARS!") && a->st.week_stars==31);
+    back(); snapshot("complete.nv21"); back();
+    calendar=monday+604799;
+    init(); enter(DEX); assert(weekly() && caught(1));
+    press(XYX_EV_RIGHT); ok();
+    assert(a->screen==REVIEW && a->media_ok);
+    back();
+    calendar++;
+    wait_ms(501);
+    assert(a->week==1409 && weekly() && !strcmp(clue(0)->word,"SPIRAL"));
+    assert(fc_state_is_dex_caught(&a->st,121));
+    for (int i=0;i<5;i++) assert(!caught(i));
+    calendar=852076800; wait_ms(501); assert(a->week==1409); /* Jan 1 */
+    calendar=monday+24*604800; wait_ms(501);
+    assert(!caught(0) && !strcmp(clue(0)->word,"SWING"));
+    ok(); snap(); assert(caught(0) && a->st.week_stars==1);
+    back(); back();
+    FILE *bad=fopen("EXPLORER/DEX.BIN","wb");
+    assert(bad && fputc(0,bad)==0 && !fclose(bad));
+    init(); assert(a->st.week==1408 && a->st.week_stars==31);
+    calendar=762480000; enter(DEX); assert(a->week==1261); /* leap day */
+    calendar=0; wait_ms(501); assert(!weekly() && !a->week);
+    back();
+    puts("PASS  24 weeks, 120 unique picks, free choice, retake, backup, leap day and Monday rollover");
+}
+
+static void test_full_collection(void)
+{
+    init(); enter(DEX);
+    a->focus=5; ok();
+    for (unsigned n=a->pack;n>0;n--) press(XYX_EV_LEFT);
+    ok();
+    for (unsigned page=0;page<DEX_PAGES;page++) {
+        assert(a->pack==page);
+        for (unsigned i=0;i<5;i++) {
+            a->focus=i; ok();
+            if (a->screen==REVIEW) ok();
+            assert(a->screen==SHOOT && a->hunt);
+            snap(); assert(caught(i));
+            back();
+        }
+        if (page+1<DEX_PAGES) { a->focus=5; ok(); press(XYX_EV_RIGHT); ok(); }
+    }
+    assert(fc_state_dex_caught_count(&a->st)==120);
+    snapshot("full.nv21");
+    back(); init(); enter(DEX);
+    assert(a->pack==23 && !strcmp(clue(3)->word,"ZIGZAG"));
+    unsigned first=serial-119;
+    for (int page=23;page>=0;page--) {
+        for (unsigned i=0;i<5;i++) {
+            a->focus=i; ok();
+            char expected[20];
+            snprintf(expected,sizeof expected,"PHOTO/PHO%05u.JPG",(first+page*5+i)%100000);
+            assert(a->screen==REVIEW && a->media_ok && !strcmp(a->path,expected));
+            back();
+        }
+        a->focus=5; ok(); press(XYX_EV_LEFT); ok();
+    }
+    back();
+    puts("PASS  All 120 photos saved, linked and reopened after restart");
+}
+
 static void test_media(void)
 {
     enter(ALBUM); draw();
@@ -351,7 +476,7 @@ static void test_lab(void)
 }
 int main(void)
 {
-    test_launch(); test_shoot(); test_dex(); test_media(); test_parent(); test_lab();
+    test_launch(); test_shoot(); test_dex(); test_week(); test_full_collection(); test_media(); test_parent(); test_lab();
     leave();
     for (int i=0;i<10;i++) assert(!files[i]);
     printf("PASS  No open files, %u simulated saves, %zu bytes app state\n",serial,sizeof app);

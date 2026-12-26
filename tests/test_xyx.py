@@ -1,6 +1,8 @@
 """Run the device UI in an isolated FAT-shaped folder. Use the shipping artwork."""
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageDraw
+import json
+import struct
 import shutil
 import subprocess
 import sys
@@ -12,6 +14,35 @@ BUILD = ROOT / "build"
 
 
 class DeviceUITest(unittest.TestCase):
+    def check_catalogue(self, sd):
+        quests = (sd / "EXPLORER/QUESTS.BIN").read_bytes()
+        self.assertEqual(struct.unpack_from("<4sHH", quests), (b"WQST", 2, 28))
+        catalogue = json.loads((ROOT / "quests/catalog_120.json").read_text())
+        sheet = Image.new("RGB", (900, 12 * 95), "#12161f")
+        draw = ImageDraw.Draw(sheet)
+        pictures = set()
+        for row, habitat in enumerate(catalogue["habitats"]):
+            for col, label in enumerate(habitat["items"]):
+                offset = 20 + (row*2 + col//5)*92 + col%5*16
+                sid, word = struct.unpack_from("<H4x10s", quests, offset)
+                self.assertEqual(word.rstrip(b"\0").decode(), label)
+                data = (sd / f"CARDS/C{sid:03}.YCA").read_bytes()
+                self.assertEqual(data[:8], struct.pack("<4sHH", b"FCYC", 64, 64))
+                self.assertEqual(len(data), 6152)
+                self.assertNotIn(data, pictures)
+                pictures.add(data)
+                y = Image.frombytes("L", (64, 64), data[8:4104])
+                v, u = [Image.frombytes("L", (32, 32), data[i::2]).resize(y.size)
+                        for i in (4104, 4105)]
+                card = Image.merge("YCbCr", (y, u, v)).convert("RGB")
+                lo, hi = y.resize((24, 24)).getextrema()
+                self.assertGreater(hi-lo, 30, label)
+                x, top = 45 + col*90, 6 + row*95
+                sheet.paste(card, (x-32, top))
+                draw.text((x, top+74), label, fill="#f8f6f0", anchor="mm")
+        self.assertEqual(len(pictures), 120)
+        sheet.save(BUILD / "field-dex.png")
+
     def test_journeys(self):
         with tempfile.TemporaryDirectory() as folder:
             sd = Path(folder)
@@ -26,12 +57,13 @@ class DeviceUITest(unittest.TestCase):
             shutil.copyfile(BUILD / "QUESTS.BIN", sd / "EXPLORER/QUESTS.BIN")
             subprocess.run([sys.executable, "tools/assets/pack_yuv_cards.py",
                             "--out-dir", sd / "CARDS"], cwd=ROOT, check=True)
+            self.check_catalogue(sd)
             subprocess.run([BUILD / "test_xyx"], cwd=sd, check=True)
             for file in sd.glob("*.nv21"):
                 self.assertEqual(file.stat().st_size, 115200)
                 shutil.copy(file, BUILD)
-            screens = "home shoot frame dex peek found album record music tools lab settings".split()
-            grid = Image.new("RGB", (984, 992), (76, 80, 90))
+            screens = "home shoot frame dex peek found album record music tools lab settings week choose complete".split()
+            grid = Image.new("RGB", (984, 1240), (76, 80, 90))
             for i, name in enumerate(screens):
                 data = (sd / f"{name}.nv21").read_bytes()
                 y = Image.frombytes("L", (320, 240), data[:76800])
@@ -54,7 +86,11 @@ class DeviceUITest(unittest.TestCase):
                 journal = out / "journal.html"
                 subprocess.run([sys.executable, ROOT / "tools/journal/export_journal.py",
                                 "--sd", sd, "--out", journal], check=True)
-                self.assertIn("#01 LEAF", journal.read_text())
+                page = journal.read_text()
+                self.assertIn("#01 LEAF", page)
+                self.assertIn("#02 DIGGER", page)
+                self.assertIn("#04 ZIGZAG", page)
+                self.assertIn("120 Field Dex discoveries", page)
 
 
 if __name__ == "__main__":

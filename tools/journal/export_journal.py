@@ -12,37 +12,56 @@ import sys
 import tempfile
 
 
-def read_state(sd, labels=None):
-    folder = sd / "EXPLORER"
-    path = folder / "STATE.BIN"
-    if folder.is_symlink() or path.is_symlink() or not path.is_file():
+def valid_state(path):
+    if path.is_symlink() or not path.is_file():
         return None
     with path.open("rb") as source:
         data = source.read(513)
     # Match fieldcam_state_t and fc_state_validate in firmware/explorer.
     if (len(data) != 512 or data[:6] != b"FCW3\x03\x00"
             or any(v >= limit for v, limit in zip(data[24:30], (5, 3, 3, 3, 6, 6)))
-            or data[34] >= 5 or sum(data[:508]) != struct.unpack_from("<I", data, 508)[0]):
-        print("Ignoring invalid STATE.BIN", file=sys.stderr)
+            or b"\0" not in data[8:24] or data[34] >= 5 or sum(data[:508]) != struct.unpack_from("<I", data, 508)[0]):
+        print(f"Ignoring invalid {path.name}", file=sys.stderr)
         return None
+    return data
+
+
+def read_state(sd, labels=None):
+    folder = sd / "EXPLORER"
+    if folder.is_symlink():
+        return None
+    for path in ("DEX.BIN", "DEX.BAK", "STATE.BIN", "STATE.BAK"):
+        data = valid_state(folder / path)
+        if data:
+            break
+    else:
+        return None
+    compact = path.startswith("DEX.")
     owner = data[8:20].split(b"\0")[0].decode("ascii", "replace").strip()
     total = struct.unpack_from("<H", data, 36)[0]
     caught = sum(bin(byte).count("1") for byte in data[40:72])
     packs = folder / "QUESTS.BIN"
     if labels is not None and packs.is_file() and not packs.is_symlink():
         with packs.open("rb") as source:
-            clues = source.read(745)
-        if (clues[:6] == b"WQST\x01\x00" and len(clues) >= 8
+            clues = source.read(8 + 28*92 + 1)
+        if (clues[:6] in (b"WQST\x01\x00", b"WQST\x02\x00") and len(clues) >= 8
                 and len(clues) == 8 + int.from_bytes(clues[6:8], "little") * 92):
             for pack in range(clues[6]):
                 for slot in range(5):
                     sid, word = struct.unpack_from("<H4x10s", clues, 20 + 92*pack + 16*slot)
-                    if not 1 <= sid <= 87 or not data[40+sid//8] & (1 << (sid % 8)):
+                    if not 1 <= sid <= (144 if compact else 87) or not data[40+sid//8] & (1 << (sid % 8)):
                         continue
-                    digits = data[72+(sid-1)*5:72+sid*5]
-                    if digits.isdigit():
+                    if compact:
+                        n = int.from_bytes(data[72+(sid-1)*3:72+sid*3], "little")
+                        if not 1 <= n <= 100000:
+                            continue
+                        name = f"PHO{n-1:05}"
+                    else:
+                        digits = data[72+(sid-1)*5:72+sid*5]
+                        if not digits.isdigit():
+                            continue
                         name = "PHO" + digits.decode()
-                        labels[name] = f"#{slot+1:02} " + word.split(b"\0")[0].decode("ascii", "replace")
+                    labels.setdefault(name, f"#{slot+1:02} " + word.split(b"\0")[0].decode("ascii", "replace"))
     return owner, total, caught
 
 
