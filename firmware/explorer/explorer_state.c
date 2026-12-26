@@ -106,6 +106,8 @@ fc_capture_result_t fc_state_record_capture(fieldcam_state_t *st, uint16_t dex_e
 
 void fc_state_reset_dex(fieldcam_state_t *st) {
     memset(st->dex_caught_bits, 0, sizeof(st->dex_caught_bits));
+    memset(st->photo_ref, 0, sizeof(st->photo_ref));
+    st->week = st->week_stars = 0;
     st->active_target_idx = 0;
     fc_state_seal(st);
 }

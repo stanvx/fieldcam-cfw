@@ -16,7 +16,18 @@ The cross-build runs the tests, checks both linked entry addresses, compares run
 - `build/sd_only/` contains the app, cards, previews, clue packs and optional owner defaults. It excludes every updater.
 - `build/sd_card/` also contains the private 4 MiB updater. **Keep this folder off the camera during testing.** A full flash can restore older internal photos over newer ones. A failed update can require an external programmer. Keep the original dump and an independent verified copy off the card.
 - `build/xyx-screen-test.png` shows actual C-rendered screens with synthetic frame buffers. The desktop Studio is a design and configuration preview. Its media screens are illustrative.
-- No recorded photo, video, music or saved progress is bundled. Existing valid state takes precedence over defaults. A legacy root STATE.BIN stays untouched. The new app writes EXPLORER/STATE.BIN and keeps a previous validated copy. Restoring a backup can lose the most recent change.
+- No recorded photo, video, music or saved progress is bundled. Existing valid state takes precedence over defaults. A legacy root STATE.BIN stays untouched. The app reads earlier EXPLORER/STATE.BIN or STATE.BAK without editing them. New saves go to EXPLORER/DEX.BIN with a verified previous copy in DEX.BAK. Restoring a backup can lose the most recent change.
+
+## Field Dex
+
+**This Week** offers five pictures every Monday through Sunday, using the camera clock. The 24-week rotation covers all 120 pictures before repeating. At least two picks each week come from Backyard, Indoor, Kitchen, Living, Toys or Shapes. A toy, picture in a book or drawing can count. No streak, deadline or locked activity depends on completing the five.
+
+- Choose **All 120** to preview any page. Left and Right turn one page. Up and Down jump six. OK picks the page and Back cancels. The twelve habitats have two pages each. The four earlier hunts follow them.
+- Choose any picture, then take a photo. Weekly picks earn stars even from a habitat page. Quick retakes update the link and leave the original photo on the card. Back from a habitat returns to the weekly board.
+- The upper count is page progress. The lower count covers the 120 distinct catalogue pictures. Classic hunts reuse the same IDs. Their five extra challenges stay outside that total.
+- An unset clock before 2024 opens the full catalogue. Check the camera date if the weekly picks are missing or stale. On the device, confirm a Sunday restart retains stars and Monday changes the five while preserving previous finds and photo links. The desktop Studio uses the computer's local calendar.
+
+The tests write \`build/field-dex.png\` from all 120 packed pictures. The bottom row of \`build/xyx-screen-test.png\` shows the weekly board, page chooser and completed hunt.
 
 ## Device acceptance is outstanding
 
@@ -46,4 +57,4 @@ python3 tools/fieldcam.py sync-favorites --sd "$CARD" --out-dir build/favourites
 python3 tools/fieldcam.py journal --sd "$CARD" --out build/journal.html
 ```
 
-The journal resolves the current photo for each clue from the five digits stored per ID in the FCW3 reserved area. The favourites exporter uses EXPLORER/FAVS.TXT, falls back to FAVS.BAK or the legacy FAVORITES.TXT, and writes XMP rating 5 to JPEG copies. Video copies remain unchanged. Whether a gallery maps the rating to its own heart depends on that application.
+The journal reads both the older five-digit links and the compact three-byte links in DEX.BIN. A compact value is the photo number plus one, with zero reserved for no photo. The favourites exporter uses EXPLORER/FAVS.TXT, falls back to FAVS.BAK or the legacy FAVORITES.TXT, and writes XMP rating 5 to JPEG copies. Video copies remain unchanged. Whether a gallery maps the rating to its own heart depends on that application.

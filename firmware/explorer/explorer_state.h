@@ -10,6 +10,7 @@
 #define FC_OWNER_MAX_LEN  12u
 #define FC_DEX_MAX_ITEMS  256u
 #define FC_PACK_TARGETS   5u
+#define FC_PHOTO_LINKS    144u
 
 typedef enum {
     FC_MODE_EXPLORER        = 0, /* Instant viewfinder + Field Dex HUD */
@@ -69,7 +70,7 @@ typedef enum {
     FC_CAPTURE_UPGRADED_SHOT = 2
 } fc_capture_result_t;
 
-/* Fixed 512-byte atomic STATE.BIN layout (matches 512-byte flash/SD sector). */
+/* Fixed 512-byte FCW3 layout shared by STATE.BIN and DEX.BIN. */
 typedef struct {
     uint32_t magic;
     uint16_t version;
@@ -95,7 +96,10 @@ typedef struct {
     uint16_t pad1;
     uint8_t  dex_caught_bits[32]; /* 256-bit bitmask of discovered Field Dex entries */
 
-    uint8_t  reserved[436];
+    uint8_t  photo_ref[FC_PHOTO_LINKS][3]; /* DEX.BIN holds PHO number + 1, little endian. Zero means no link. */
+    uint16_t week;
+    uint8_t  week_stars;
+    uint8_t  reserved;
     uint32_t checksum;           /* 32-bit additive sum of bytes [0..507] */
 } fieldcam_state_t;
 

@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""Build the 20x-refined 320x240 FieldCam CFW Studio HTML simulator.
-
-Features:
-  - Tactile illustrated 4-icon menu (loads real PNGs from assets/menu/ when present)
-  - Real picture-book / photo target cards from assets/cards/ (stored on SD as
-    /EXPLORER/CARDS/); if a card is missing, cleanly omits the picture slot
-    (zero ugly procedural fallback icons!)
-  - Pokemon Snap-style Field Dex (#01..#20): discover entries & upgrade shots
-    with better photos — games are completely decoupled from photography
-  - On-Device Parent Settings (3s hold): customize Kid/Owner Name, Camera Mode
-    (EXPLORER, POINT_AND_SHOOT, FILM_ROLL, STOCK_MENU), Games Policy
-    (HIDDEN_HOLD, LOCKED_OFF, OPEN), Photo Res, Sound, Look, and CONFIG.TXT
-"""
+"""Build the offline 320x240 FieldCam Studio preview with the camera's clue catalogue."""
 
 from __future__ import annotations
 
@@ -89,7 +77,6 @@ def load_card_images(cards_dir: Path | None) -> tuple[dict[str, str], dict[str, 
 def load_quests(txt_path: Path) -> list[dict]:
     packs: list[dict] = []
     cur: dict | None = None
-    dex_num = 1
     for raw in txt_path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -101,13 +88,12 @@ def load_quests(txt_path: Path) -> list[dict]:
             sid, label, swatch = [p.strip() for p in line.split(",", 2)]
             cur["items"].append(
                 {
-                    "dexId": dex_num,
+                    "dexId": int(sid),
                     "spriteId": str(int(sid)),
                     "label": label,
                     "swatch": "#" + swatch,
                 }
             )
-            dex_num += 1
     return packs
 
 
@@ -197,11 +183,11 @@ HTML_TEMPLATE = """<!doctype html>
       <option value="SPACE_VISOR">SPACE VISOR (Astronaut HUD)</option>
       <option value="COMIC_STRIP">COMIC STRIP (Bold Panel)</option>
     </select>
-    <label>Active Habitat Pack</label>
+    <label>Field Dex</label>
     <select id="packSelect"></select>
     <label class="toggle-row">
       <input type="checkbox" id="sdCardsToggle" checked />
-      <span>SD card has /EXPLORER/CARDS/ pictures (uncheck to test clean missing-card fallback)</span>
+      <span>SD card pictures</span>
     </label>
     <div style="margin-top:12px;display:flex;gap:8px;">
       <button id="btnReset" style="flex:1;">Reset Field Dex</button>
@@ -239,7 +225,7 @@ const state = {
   games: 'HIDDEN_HOLD',
   style: 'NATURAL',
   frame: 'NONE',
-  packIdx: 0,
+  packIdx: DATA.quests.length >= 24 ? -1 : 0,
   targetIdx: 0,
   menuSel: 0,
   sdHasCards: true,
@@ -254,6 +240,8 @@ const state = {
 };
 
 const packSel = document.getElementById('packSelect');
+const catalogue = DATA.quests.slice(0, 24).flatMap(p => p.items);
+if (state.packIdx === -1) packSel.add(new Option('THIS WEEK', '-1'));
 DATA.quests.forEach((p, idx) => {
   const opt = document.createElement('option');
   opt.value = idx;
@@ -261,12 +249,22 @@ DATA.quests.forEach((p, idx) => {
   packSel.appendChild(opt);
 });
 
-function totalDexItems() {
-  return DATA.quests.reduce((acc, p) => acc + p.items.length, 0);
+function weekNumber(now = new Date()) {
+  const midnight = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.floor(((midnight - Date.UTC(2000, 0, 1)) / 86400000 + 5) / 7);
 }
-function caughtCount() {
-  return Object.keys(state.caught).length;
+function activePack() {
+  if (state.packIdx !== -1) return DATA.quests[state.packIdx];
+  const week = weekNumber();
+  return { name: 'THIS WEEK', items: [0,5,8,12,16].map((offset, i) =>
+    DATA.quests[(week * 7 + offset) % 24].items[i]) };
 }
+function discovery(item) {
+  const entry = state.caught[item.dexId];
+  return state.packIdx === -1 && entry?.week !== weekNumber() ? null : entry;
+}
+function totalDexItems() { return catalogue.length; }
+function caughtCount() { return catalogue.filter(it => state.caught[it.dexId]).length; }
 function bootTitle() {
   return state.owner ? `${state.owner}'S CAM` : 'FIELD CAM';
 }
@@ -391,7 +389,7 @@ function render(now) {
     ctx.fillText(`FIELD DEX • ${caughtCount()}/${totalDexItems()} DISCOVERED`, 160, 144);
   } else if (state.screen === 'VIEWFINDER') {
     drawSimulatedScene(now);
-    const pack = DATA.quests[state.packIdx];
+    const pack = activePack();
     const target = pack.items[state.targetIdx];
     const cardImg = getCardImage(target);
 
@@ -420,12 +418,16 @@ function render(now) {
       ctx.fillStyle = '#f8f5ec'; ctx.font = 'bold 13px system-ui, sans-serif'; ctx.textAlign = 'left';
       ctx.fillText(`#${String(target.dexId).padStart(2,'0')} ${target.label}`, labelX, 19);
 
-      // 5 habitat discovery pips on the right
+      // Progress for the selected hunt
       for (let i = 0; i < pack.items.length; i++) {
-        const isCaught = Boolean(state.caught[pack.items[i].dexId]);
+        const isCaught = Boolean(discovery(pack.items[i]));
         const isActive = i === state.targetIdx;
         ctx.beginPath();
-        ctx.arc(226 + i * 19, 15, isActive ? 6.5 : 5, 0, Math.PI * 2);
+        for (let j = 0; j < 10; j++) {
+          const r = j % 2 ? 3.5 : 8, angle = j * Math.PI / 5 - Math.PI / 2;
+          ctx.lineTo(226 + i * 19 + r * Math.cos(angle), 15 + r * Math.sin(angle));
+        }
+        ctx.closePath();
         ctx.fillStyle = isCaught ? '#f5c542' : '#3a475e';
         ctx.fill();
         if (isActive) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.stroke(); }
@@ -460,7 +462,7 @@ function render(now) {
       }
     }
   } else if (state.screen === 'DEX') {
-    const pack = DATA.quests[state.packIdx];
+    const pack = activePack();
     ctx.fillStyle = '#141a26'; ctx.fillRect(0, 0, 320, 240);
     ctx.fillStyle = '#f8f5ec'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'left';
     ctx.fillText(`FIELD DEX • ${pack.name}`, 12, 20);
@@ -472,7 +474,7 @@ function render(now) {
       const x = 12 + col * 100, y = 30 + row * 100;
       if (i < pack.items.length) {
         const it = pack.items[i];
-        const entry = state.caught[it.dexId];
+        const entry = discovery(it);
         const refImg = getCardImage(it);
         roundRect(x, y, 94, 92, 10);
         ctx.fillStyle = entry ? '#f8f5ec' : '#1d2536';
@@ -486,7 +488,7 @@ function render(now) {
           ctx.save(); ctx.clip(); ctx.drawImage(entry.thumb, x + 7, y + 6, 80, 60); ctx.restore();
         } else if (refImg) {
           roundRect(x + 17, y + 6, 60, 60, 6);
-          ctx.save(); ctx.globalAlpha = 0.45; ctx.clip(); ctx.drawImage(refImg, x + 17, y + 6, 60, 60); ctx.restore();
+          ctx.save(); ctx.globalAlpha = 0.9; ctx.clip(); ctx.drawImage(refImg, x + 17, y + 6, 60, 60); ctx.restore();
         } else {
           ctx.fillStyle = it.swatch;
           ctx.beginPath(); ctx.arc(x + 47, y + 36, 14, 0, Math.PI * 2); ctx.fill();
@@ -499,11 +501,11 @@ function render(now) {
         ctx.fillStyle = '#1e293d'; ctx.fill();
         ctx.strokeStyle = '#3b4e70'; ctx.lineWidth = 1.5; ctx.stroke();
         ctx.fillStyle = '#f5c542'; ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'center';
-        ctx.fillText('HABITAT', x + 47, y + 36);
+        ctx.fillText(pack.items.filter(discovery).length + '/5', x + 47, y + 36);
         ctx.fillStyle = '#f8f5ec'; ctx.font = 'bold 12px system-ui, sans-serif';
         ctx.fillText(pack.name, x + 47, y + 54);
         ctx.fillStyle = '#9aa6ba'; ctx.font = '10px system-ui, sans-serif';
-        ctx.fillText('Click Pack →', x + 47, y + 74);
+        ctx.fillText('Field Dex →', x + 47, y + 74);
       }
     }
   } else if (state.screen === 'MENU') {
@@ -594,10 +596,10 @@ document.getElementById('btnShutter').onclick = () => {
     return;
   }
   if (state.hunting) {
-    const pack = DATA.quests[state.packIdx];
+    const pack = activePack();
     const target = pack.items[state.targetIdx];
-    const wasCaught = Boolean(state.caught[target.dexId]);
-    state.caught[target.dexId] = { thumb: captureThumbnail() };
+    const wasCaught = Boolean(discovery(target));
+    state.caught[target.dexId] = { thumb: captureThumbnail(), week: weekNumber() };
     state.toastText = wasCaught ? 'UPDATED' : 'NEW FIND';
     state.toastUntil = performance.now() + 1500;
     if (!wasCaught) beep(784, 0.14);
@@ -672,6 +674,9 @@ def main(argv: list[str] | None = None) -> int:
         "frameOverlays": load_frame_overlays(args.frames_dir),
     }
     html = HTML_TEMPLATE.replace("__PAYLOAD_JSON__", json.dumps(payload).replace("</", "<\\/"))
+    notice = args.cards_dir / "FLUENT-LICENSE.txt"
+    if notice.is_file():
+        html = html.replace("</body>", "<!-- Microsoft Fluent Emoji\n" + notice.read_text() + "\n-->\n</body>")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(html, encoding="utf-8")
     print(

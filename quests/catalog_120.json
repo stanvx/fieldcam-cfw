@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "120-entry Field Dex master catalog (12 habitats x 10 single-object picture-book cards) for SD card /EXPLORER/CARDS/",
+  "description": "120-entry Field Dex master catalog (12 habitats x 10 single-object picture-book cards) for SD card /CARDS/",
   "style_prompt": "Warm children's First Words picture-book illustration, single clear centered object on a clean soft warm cream background, bold friendly outlines, bright natural colours, zero text, crisp readability at 64x64",
   "habitats": [
     { "id": "BACKYARD",   "items": ["LEAF","BUG","FLOWER","BARK","CLOUD","STICK","ROCK","GRASS","MOSS","ROOT"] },

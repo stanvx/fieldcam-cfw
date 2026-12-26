@@ -252,7 +252,7 @@ static const char *color_bucket_name(fc_color_t c)
 }
 
 
-enum { MAX_PACKS=8, TILE=6152, FAV_CAP=20000, TRACK_BYTES=129, GHOST=80*60 };
+enum { DEX_PAGES=24, MAX_PACKS=28, TILE=6152, FAV_CAP=20000, TRACK_BYTES=129, GHOST=80*60 };
 typedef struct { uint16_t id; uint8_t r,g,b,pad; char word[10]; } clue_t;
 typedef struct { char name[12]; clue_t clue[5]; } pack_t;
 typedef struct { char magic[4]; uint16_t version, count; pack_t pack[MAX_PACKS]; } quests_t;
@@ -273,6 +273,9 @@ typedef struct {
     fieldcam_state_t st;
     xyx_status_t hw;
     quests_t quests;
+    pack_t weekly;
+    unsigned week, before_browse;
+    bool browsing;
     unsigned screen, focus, home, tool, row, arcade, pack, target;
     bool hunt, overlay, drawing, quit, dirty, ready, recording, movie, owner_edit;
     bool unlocked, wait_release, selfie, stop, pending, fav_error, dimmed, hold;
@@ -347,37 +350,64 @@ static bool load_state(const char *path, fieldcam_state_t *st)
     return read_file(path,st,sizeof *st) == sizeof *st && fc_state_validate(st);
 }
 
+static void link_photo(uint8_t ref[3],const uint8_t *digits)
+{
+    unsigned n=0;
+    for (int j=0;j<5;j++) {
+        if (digits[j]<'0' || digits[j]>'9') { memset(ref,0,3); return; }
+        n=n*10+digits[j]-'0';
+    }
+    n++;
+    ref[0]=n; ref[1]=n>>8; ref[2]=n>>16;
+}
+
+/* Old STATE files store up to 87 five-character references. Compact forward in place. */
+static void import_links(void)
+{
+    uint8_t *old=(uint8_t *)&a->st+offsetof(fieldcam_state_t,photo_ref);
+    for (int i=0;i<87;i++) link_photo(a->st.photo_ref[i],old+i*5);
+    memset(old+87*3,0,sizeof a->st.photo_ref-87*3);
+    a->st.week=a->st.week_stars=a->st.reserved=0;
+    a->st.active_pack_idx=0;
+}
+
 static bool save(void)
 {
     fieldcam_state_t prev;
     fc_state_seal(&a->st);
     if (a->hw.sd != 4) return false;
-    if (load_state("EXPLORER/STATE.BIN",&prev) &&
-        !write_verified("EXPLORER/STATE.BAK",&prev,sizeof prev)) return false;
-    if (!write_verified("EXPLORER/STATE.BIN",&a->st,sizeof a->st)) return false;
+    if (load_state("EXPLORER/DEX.BIN",&prev) &&
+        !write_verified("EXPLORER/DEX.BAK",&prev,sizeof prev)) return false;
+    if (!write_verified("EXPLORER/DEX.BIN",&a->st,sizeof a->st)) return false;
     a->dirty = false;
     return true;
 }
 
 static void load(void)
 {
-    if (!load_state("EXPLORER/STATE.BIN",&a->st) &&
-        !load_state("EXPLORER/STATE.BAK",&a->st)) {
-        bool legacy=load_state("STATE.BIN",&a->st);
-        if (legacy) {
-            /* V1/V2 numbered yellow and blue in the opposite order, and used #6 for pink. */
-            uint8_t old=a->st.dex_caught_bits[0];
-            a->st.dex_caught_bits[0]=(old & ~0x54u) | ((old & 4u)<<2) | ((old & 16u)>>2);
-            if (old & 64u) a->st.dex_caught_bits[255/8] |= 1u<<(255%8);
-        } else fc_state_init_default(&a->st);
-        unsigned n = read_file("EXPLORER/CONFIG.TXT",a->scratch,sizeof a->scratch-1);
-        a->scratch[n]=0;
-        if (n && !legacy) fc_state_apply_config_txt(&a->st,(char *)a->scratch);
-        else if (n && !a->st.owner_name[0]) {
-            fieldcam_state_t cfg;
-            fc_state_init_default(&cfg);
-            fc_state_apply_config_txt(&cfg,(char *)a->scratch);
-            fc_state_set_owner_name(&a->st,cfg.owner_name);
+    if (!load_state("EXPLORER/DEX.BIN",&a->st) &&
+        !load_state("EXPLORER/DEX.BAK",&a->st)) {
+        if (load_state("EXPLORER/STATE.BIN",&a->st) ||
+            load_state("EXPLORER/STATE.BAK",&a->st)) {
+            import_links();
+        } else {
+            bool legacy=load_state("STATE.BIN",&a->st);
+            if (legacy) {
+                import_links();
+                /* V1/V2 numbered yellow and blue in the opposite order, and used #6 for pink. */
+                uint8_t old=a->st.dex_caught_bits[0];
+                a->st.dex_caught_bits[0]=(old & ~0x54u) | ((old & 4u)<<2) | ((old & 16u)>>2);
+                if (old & 64u) a->st.dex_caught_bits[255/8] |= 1u<<(255%8);
+            } else fc_state_init_default(&a->st);
+            unsigned n = read_file("EXPLORER/CONFIG.TXT",a->scratch,sizeof a->scratch-1);
+            a->scratch[n]=0;
+            if (n && !legacy) fc_state_apply_config_txt(&a->st,(char *)a->scratch);
+            else if (n && !a->st.owner_name[0]) {
+                fieldcam_state_t cfg;
+                fc_state_init_default(&cfg);
+                fc_state_apply_config_txt(&cfg,(char *)a->scratch);
+                fc_state_set_owner_name(&a->st,cfg.owner_name);
+            }
         }
     }
     if (a->st.photo_res > FC_RES_CLEAN_2X) a->st.photo_res = FC_RES_NATIVE_VGA;
@@ -395,18 +425,50 @@ static bool read_packs(void)
 {
     quests_t *q = &a->quests;
     unsigned n = read_file("EXPLORER/QUESTS.BIN",q,sizeof *q);
-    if (n < 8 || strncmp(q->magic,"WQST",4) || q->version!=1 ||
+    if (n < 8 || strncmp(q->magic,"WQST",4) || (q->version!=1 && q->version!=2) ||
+        (q->version==2 && q->count<DEX_PAGES) ||
         !q->count || q->count>MAX_PACKS || n!=8+q->count*sizeof(pack_t)) return false;
+    bool seen[FC_PHOTO_LINKS+1]={false};
     for (unsigned i=0; i<q->count; i++) for (unsigned j=0; j<5; j++) {
         const clue_t *c = &q->pack[i].clue[j];
-        if (!c->id || c->id>sizeof a->st.reserved/5 || !c->word[0] || c->word[9] || !q->pack[i].name[0] || q->pack[i].name[11]) return false;
+        if (!c->id || c->id>FC_PHOTO_LINKS || !c->word[0] || c->word[9] ||
+            !q->pack[i].name[0] || q->pack[i].name[11]) return false;
+        if (q->version==2 && i<DEX_PAGES) {
+            if (seen[c->id]) return false;
+            seen[c->id]=true;
+        }
         for (unsigned k=0; k<j; k++) if (q->pack[i].clue[k].id==c->id) return false;
     }
     return true;
 }
 
-static const clue_t *clue(unsigned i) { return &a->quests.pack[a->pack].clue[i]; }
-static bool caught(unsigned i) { return fc_state_is_dex_caught(&a->st,clue(i)->id); }
+/* Jan 1, 2000 was Saturday. An unset clock leaves the full library usable. */
+static unsigned current_week(void)
+{
+    const uint32_t jan_2024=757382400u;
+    uint32_t seconds=xyx_calendar_seconds();
+    if (a->quests.version!=2 || seconds<jan_2024 || seconds==UINT32_MAX) return 0;
+    return (seconds/86400u+5)/7;
+}
+
+static void make_week(unsigned week)
+{
+    a->week=week;
+    memcpy(a->weekly.name,"THIS WEEK",10);
+    /* Pair five habitats with at least two home-friendly clues. Seven visits all 24 pages. */
+    static const unsigned offsets[]={0,5,8,12,16};
+    for (unsigned i=0;i<5;i++)
+        a->weekly.clue[i]=a->quests.pack[(week*7+offsets[i])%DEX_PAGES].clue[i];
+}
+
+static bool weekly(void) { return a->pack==a->quests.count; }
+static const pack_t *current_pack(void) { return weekly()?&a->weekly:&a->quests.pack[a->pack]; }
+static const clue_t *clue(unsigned i) { return &current_pack()->clue[i]; }
+static bool caught(unsigned i)
+{
+    if (weekly()) return a->week==a->st.week && (a->st.week_stars & (1u<<i));
+    return fc_state_is_dex_caught(&a->st,clue(i)->id);
+}
 
 static bool art(const char *path, uint8_t *dest, unsigned side)
 {
@@ -422,7 +484,8 @@ static void load_pack(void)
     for (unsigned i=0; i<5; i++) {
         unsigned id = clue(i)->id;
         char path[]="CARDS/C000.YCA";
-        path[8] = '0'+id/10;
+        path[7] = '0'+id/100;
+        path[8] = '0'+id/10%10;
         path[9] = '0'+id%10;
         art(path,a->card[i],64);
     }
@@ -480,7 +543,6 @@ static bool jpeg_ok(const char *path, unsigned w, unsigned h)
     return ok;
 }
 
-/* FCW3 reserves enough for the five digits of each camera filename. */
 static bool media_path(const char *p, bool movie)
 {
     if (!p || strlen(p)!=18 || strncmp(p,movie?"VIDEO/MOV":"PHOTO/PHO",9) ||
@@ -489,13 +551,18 @@ static bool media_path(const char *p, bool movie)
     return true;
 }
 
-static uint8_t *photo_ref(void) { return a->st.reserved + (clue(a->target)->id-1u)*5u; }
+static uint8_t *photo_ref(void) { return a->st.photo_ref[clue(a->target)->id-1]; }
 
 static void review_path(void)
 {
     memcpy(a->path,"PHOTO/PHO00000.JPG",19);
-    memcpy(a->path+9,photo_ref(),5);
-    if (!media_path(a->path,false)) a->path[0]=0;
+    const uint8_t *ref=photo_ref();
+    unsigned n=ref[0]+256u*ref[1]+65536u*ref[2];
+    if (!n || n>100000) a->path[0]=0;
+    else {
+        n--;
+        for (int i=13;i>=9;i--) { a->path[i]='0'+n%10; n/=10; }
+    }
     a->media_type=4;
 }
 
@@ -632,7 +699,7 @@ static void picture(unsigned i,int x,int top,bool small,bool muted)
 {
     const clue_t *c = clue(i);
     int size = small?24:64;
-    if (c->id<=6) {
+    if (c->id<=6 && !a->card[i][0]) {
         int pad=small?2:7;
         yuv_t swatch = {(77*c->r+150*c->g+29*c->b)>>8,
             128+((-43*c->r-85*c->g+128*c->b)>>8),128+((128*c->r-107*c->g-21*c->b)>>8)};
@@ -663,28 +730,39 @@ static void caption(int x,int top,const char *text,yuv_t color)
 
 static void grid(bool dex)
 {
-    header(dex?"FIELD DEX":(a->st.owner_name[0]?a->st.owner_name:"FIELD CAM"));
+    header(dex?(a->browsing?"CHOOSE":"FIELD DEX"):(a->st.owner_name[0]?a->st.owner_name:"FIELD CAM"));
     if (dex) {
         box(162,0,158,32,COL_DARK);
-        center(240,10,a->quests.pack[a->pack].name,COL_GOLD);
+        center(240,10,current_pack()->name,COL_GOLD);
     }
     int found=0;
     for (unsigned i=0;i<6;i++) {
         int x=12+(i%3)*102, top=44+(i/3)*98;
         bool selected = (dex?a->focus:a->home)==i;
         bool done = dex && i<5 && caught(i);
-        if (selected) rim(x-5,top-5,102,98,COL_GOLD);
+        if (selected && !a->browsing) rim(x-5,top-5,102,98,COL_GOLD);
         box(x,top,92,88,COL_SURFACE);
         if (dex && i==5) {
-            center(x+46,top+8,"PACK",COL_MUTED);
+            if (a->browsing) {
+                rim(x,top,92,88,COL_GOLD);
+                for (int j=-4;j<=4;j++) {
+                    int inset=(j<0?-j:j)*2;
+                    box(x+8+inset,top+30+j*2,4,4,COL_GOLD);
+                    box(x+80-inset,top+30+j*2,4,4,COL_GOLD);
+                }
+                center(x+46,top+24,"OK",COL_GOLD);
+                center(x+46,top+58,"PICK",COL_TEXT);
+                continue;
+            }
+            center(x+46,top+8,weekly()?"ALL 120":"PACKS",COL_GOLD);
             number(x+28,top+34,found,COL_GOLD);
             label(x+40,top+34,"/5",COL_TEXT);
-            unsigned total=0;
-            for (unsigned j=0;j<a->quests.count;j++) for (int k=0;k<5;k++)
+            unsigned total=0, pages=a->quests.version==2?DEX_PAGES:a->quests.count;
+            for (unsigned j=0;j<pages;j++) for (int k=0;k<5;k++)
                 total+=fc_state_is_dex_caught(&a->st,a->quests.pack[j].clue[k].id);
-            number(x+16,top+62,total,COL_TEXT);
+            number(x+(total>=100?4:total>=10?16:28),top+62,total,COL_TEXT);
             label(x+40,top+62,"/",COL_MUTED);
-            number(x+52,top+62,a->quests.count*5,COL_TEXT);
+            number(x+52,top+62,pages*5,COL_TEXT);
             continue;
         }
         const char *word=dex?clue(i)->word:labels[i];
@@ -1075,8 +1153,12 @@ static void enter(unsigned screen)
         xyx_preview(true);
         a->last_frame=a->now;
     } else if (screen==DEX) {
-        a->pack=a->st.active_pack_idx%a->quests.count;
-        a->focus=a->target=a->st.active_target_idx;
+        unsigned week=current_week();
+        if (!a->hunt || a->pack>a->quests.count || (weekly() && !week))
+            a->pack=week?a->quests.count:a->st.active_pack_idx%a->quests.count;
+        a->focus=a->target=a->hunt?a->st.active_target_idx:0;
+        a->browsing=false;
+        make_week(week);
         load_pack();
     } else if (screen==REVIEW || screen==ALBUM) {
         favorites();
@@ -1128,7 +1210,12 @@ static void capture(void)
     fc_capture_result_t result=fc_state_record_capture(&a->st,a->hunt?clue(a->target)->id:FC_DEX_MAX_ITEMS);
     a->st.camera_mode=prev.camera_mode;
     if (a->hunt) {
-        memcpy(photo_ref(),path+9,5);
+        link_photo(photo_ref(),(const uint8_t *)path+9);
+        if (a->week && a->week==current_week()) {
+            if (a->st.week!=a->week) { a->st.week=a->week; a->st.week_stars=0; }
+            for (unsigned i=0;i<5;i++) if (a->weekly.clue[i].id==clue(a->target)->id)
+                a->st.week_stars|=1u<<i;
+        }
         a->st.active_target_idx=a->target;
     }
     if (!save()) {
@@ -1142,12 +1229,21 @@ static void capture(void)
         fc_stopmotion_add(&a->motion);
     }
     if (a->screen==LAB) lab_success();
+    else if (a->hunt && a->week && a->st.week_stars==31 &&
+             (prev.week!=a->week || prev.week_stars!=31)) toast("5 STARS!");
     else toast(result==FC_CAPTURE_NEW_DISCOVERY?"NEW FIND":result==FC_CAPTURE_UPGRADED_SHOT?"UPDATED":"SAVED");
 }
 
 static void shutter(void)
 {
     if (a->pending || a->timer.seconds_left) return;
+    if (a->hunt) {
+        unsigned week=current_week();
+        if (week!=a->week) {
+            if (weekly()) { enter(DEX); return; }
+            make_week(week);
+        }
+    }
     a->peek=false;
     if (!a->ready) { toast("CAMERA BUSY"); return; }
     if (a->hw.sd!=4) { toast("NO SD"); return; }
@@ -1314,9 +1410,9 @@ static void select_grid(unsigned key)
     else if (key==XYX_EV_OK) {
         if (!dex) enter(*pos);
         else if (*pos==5) {
-            a->pack=cycle(a->pack,a->quests.count,false);
-            a->st.active_pack_idx=a->pack;
-            a->dirty=true;
+            a->browsing=true;
+            a->before_browse=a->pack;
+            if (weekly()) a->pack=a->st.active_pack_idx%a->quests.count;
             load_pack();
         } else {
             a->target=*pos;
@@ -1336,6 +1432,22 @@ static void input(unsigned key)
     a->drawing=true;
     a->toast=NULL;
     if (a->owner_edit) { edit_owner(key); return; }
+    if (a->screen==DEX && a->browsing) {
+        if (ok || key==XYX_EV_BACK) {
+            a->browsing=false;
+            if (!ok) a->pack=a->before_browse;
+            else {
+                a->focus=0;
+                if (!weekly()) a->st.active_pack_idx=a->pack;
+            }
+        } else {
+            unsigned count=a->quests.count+(a->week!=0);
+            unsigned jump=(up || down)?6%count:1;
+            a->pack=(a->pack+((up || left)?count-jump:jump))%count;
+        }
+        load_pack();
+        return;
+    }
     if (a->movie) {
         if (ok) xyx_movie_toggle();
         if (key==XYX_EV_BACK) { xyx_movie_stop(); a->movie=false; }
@@ -1345,7 +1457,11 @@ static void input(unsigned key)
         if (a->pending || a->timer.seconds_left) { a->pending=false; a->timer=(fc_selfie_timer_t){0}; return; }
         if (a->recording) { end_clip(); return; }
         if (a->screen==HOME) { a->quit=true; return; }
-        if (a->screen==TOOLS) enter(SHOOT);
+        if (a->screen==DEX && a->week && !weekly()) {
+            a->pack=a->quests.count;
+            a->focus=0;
+            load_pack();
+        } else if (a->screen==TOOLS) enter(SHOOT);
         else if (a->screen==REVIEW || (a->screen==SHOOT && a->hunt)) enter(DEX);
         else if (a->screen==LAB) enter(TOOLS);
         else enter(HOME);
@@ -1443,6 +1559,17 @@ static void step(unsigned key,uint32_t now)
         if (st.sd!=a->hw.sd || st.battery!=a->hw.battery || st.usb!=a->hw.usb)
             a->drawing=true;
         a->hw=st;
+        unsigned week=a->screen==DEX && !a->browsing?current_week():a->week;
+        if (week!=a->week) {
+            make_week(week);
+            if (weekly()) {
+                if (!a->week) a->pack=0;
+                a->focus=0;
+                load_pack();
+                a->drawing=true;
+                key=0;
+            }
+        }
         if (!st.shutter) a->wait_release=false;
         if ((a->screen==SETTINGS || a->screen==HOME) && !a->unlocked) {
             unsigned before=a->gate.progress_pct;

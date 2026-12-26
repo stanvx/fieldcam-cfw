@@ -122,23 +122,30 @@ def files_for_sd():
         files["EXPLORER/CONFIG.TXT"] = config
     quests = files["EXPLORER/QUESTS.BIN"].read_bytes()
     magic, version, packs = struct.unpack_from("<4sHH", quests)
-    check(magic == b"WQST" and version == 1 and 1 <= packs <= 8 and len(quests) == 8+92*packs,
+    check(magic == b"WQST" and version == 2 and packs == 28 and len(quests) == 8+92*packs,
           "Quest header invalid")
     names = ["SHOOT", "VIDEO", "ALBUM", "SETTINGS", "QUEST", "MUSIC", "MONSTER"]
+    ids = set()
     for i in range(packs):
-        ids = set()
+        page = set()
         for j in range(5):
             sid, label = struct.unpack_from("<H4x10s", quests, 20 + 92*i + 16*j)
-            check(1 <= sid <= 87 and sid not in ids and label[0] and not label[-1], "Invalid clue")
+            check(1 <= sid <= 144 and sid not in page and label[0] and not label[-1], "Invalid clue")
+            page.add(sid)
+            if i < 24:
+                check(sid not in ids, "Duplicate catalogue clue")
             ids.add(sid)
-            if sid > 6:
-                names.append(f"C{sid:03}")
+    names.extend(f"C{sid:03}" for sid in sorted(ids))
+    files["CARDS/LICENSE.TXT"] = ROOT / "assets/cards/FLUENT-LICENSE.txt"
+    pictures = set()
     for name in names:
         path = f"CARDS/{name}.YCA"
         card = (OUT / path).read_bytes()
         side = 80 if name == "MONSTER" else 64
         check(len(card) == 8+side*side*3//2 and card[:8] == struct.pack("<4sHH", b"FCYC", side, side),
               f"Bad card {name}")
+        check(card not in pictures, f"Duplicate picture {name}")
+        pictures.add(card)
         files[path] = OUT / path
     for i in range(1, 6):
         path = f"CARDS/F{i}.NVF"

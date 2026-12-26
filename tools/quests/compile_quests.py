@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Validate and compile daily quest packs into /EXPLORER/QUESTS.TXT & QUESTS.BIN.
+"""Validate and compile Field Dex and classic packs into /EXPLORER/QUESTS.TXT & QUESTS.BIN.
 
 Enforces emerging-reader (age ~7) constraints:
   - Exactly 5 targets per quest pack (matches 5-star HUD & 2x3 Trophy Grid)
-  - Short uppercase sight-word label (1..8 ASCII chars)
-  - Valid sprite ID present in ASSETS.PAK
+  - Short uppercase sight-word label (1..9 ASCII chars)
+  - Stable card IDs from the artwork filenames, classic sprites from ASSETS.PAK
   - Valid 6-hex-digit RGB swatch
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import re
 import struct
@@ -39,7 +40,7 @@ def parse_pack_file(path: Path, valid_sprite_ids: set[int]) -> tuple[str, list[d
             continue
         if line.startswith("[") and line.endswith("]"):
             pack_name = line[1:-1].strip().upper()
-            if not pack_name or len(pack_name) > 12:
+            if not re.fullmatch("[A-Z0-9 ]{1,11}", pack_name):
                 raise ValueError(f"{path.name}:{lineno}: invalid pack name {pack_name!r}")
             continue
         parts = [p.strip() for p in line.split(",", 3)]
@@ -52,9 +53,9 @@ def parse_pack_file(path: Path, valid_sprite_ids: set[int]) -> tuple[str, list[d
 
         if sid not in valid_sprite_ids:
             raise ValueError(f"{path.name}:{lineno}: sprite ID {sid} not in ASSETS.PAK")
-        if not (1 <= len(label) <= 8) or not label.isascii():
+        if not (1 <= len(label) <= 9) or not label.isascii():
             raise ValueError(
-                f"{path.name}:{lineno}: emerging-reader label {label!r} must be 1..8 ASCII chars"
+                f"{path.name}:{lineno}: emerging-reader label {label!r} must be 1..9 ASCII chars"
             )
         if not HEX_RE.match(swatch):
             raise ValueError(f"{path.name}:{lineno}: invalid hex swatch {swatch!r}")
@@ -70,8 +71,39 @@ def parse_pack_file(path: Path, valid_sprite_ids: set[int]) -> tuple[str, list[d
     return pack_name, items
 
 
+def field_dex(catalog: Path, cards: Path) -> list[tuple[str, list[dict]]]:
+    artwork = {}
+    ids = set()
+    for p in cards.glob("*.png"):
+        number, name = p.stem.split("_", 1)
+        sid = int(number)
+        if not 1 <= sid <= 144 or sid in ids or name in artwork:
+            raise ValueError(f"Invalid or duplicate Field Dex card: {p}")
+        artwork[name] = sid
+        ids.add(sid)
+
+    packs = []
+    used = set()
+    for habitat in json.loads(catalog.read_text())["habitats"]:
+        name, labels = habitat["id"], habitat["items"]
+        if len(labels) != 10 or not re.fullmatch("[A-Z]{1,9}", name):
+            raise ValueError(f"Invalid habitat: {name}")
+        items = []
+        for word in labels:
+            if word in used or word not in artwork or not re.fullmatch("[A-Z]{1,9}", word):
+                raise ValueError(f"Missing, duplicate or invalid Field Dex card: {word}")
+            used.add(word)
+            items.append(dict(sprite_id=artwork[word], label=word, swatch="F5C542"))
+        packs.extend([(name + " 1", items[:5]), (name + " 2", items[5:])])
+    if len(used) != 120:
+        raise ValueError("Expected 12 habitats of ten unique cards")
+    return packs
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compile FieldCam quest packs")
+    parser.add_argument("--catalog", type=Path)
+    parser.add_argument("--cards-dir", type=Path, default=Path("assets/cards"))
     parser.add_argument("--packs-dir", type=Path, required=True)
     parser.add_argument("--pak", type=Path, required=True)
     parser.add_argument("--txt-out", type=Path, required=True)
@@ -86,6 +118,15 @@ def main(argv: list[str] | None = None) -> int:
     if not packs:
         raise RuntimeError(f"No .txt quest packs found in {args.packs_dir}")
 
+    if args.catalog:
+        for _, items in packs:
+            for it in items:
+                if not (args.cards_dir / f"{it['sprite_id']:02}_{it['label']}.png").is_file():
+                    raise ValueError(f"Classic clue has no matching picture: {it}")
+        packs = field_dex(args.catalog, args.cards_dir) + packs
+    if len(packs) > 28:
+        raise ValueError("Camera supports up to 28 packs")
+
     # Emit clean /EXPLORER/QUESTS.TXT
     txt_lines: list[str] = []
     for name, items in packs:
@@ -97,9 +138,9 @@ def main(argv: list[str] | None = None) -> int:
     args.txt_out.write_text("\n".join(txt_lines), encoding="utf-8")
 
     # Emit zero-parse /EXPLORER/QUESTS.BIN
-    # Header: magic(4s="WQST"), version(u16=1), pack_count(u16)
+    # Header: magic(4s="WQST"), version(u16, 2 prepends 24 catalogue pages), pack_count(u16)
     # Per pack: name(12s) + 5 * (sprite_id:u16, r:u8, g:u8, b:u8, pad:u8, label:10s) = 12 + 80 = 92 B
-    buf = bytearray(struct.pack("<4sHH", b"WQST", 1, len(packs)))
+    buf = bytearray(struct.pack("<4sHH", b"WQST", 2 if args.catalog else 1, len(packs)))
     for name, items in packs:
         buf += name.encode("ascii")[:12].ljust(12, b"\x00")
         for it in items:
