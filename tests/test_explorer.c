@@ -115,19 +115,23 @@ static void test_dirty_rect_hud_zero_idle_work(void) {
     /* Missing SD photo -> top bar stays ink, no placeholder box drawn */
     assert(osd[10 * FC_SCREEN_W + 10] == 1);
 
-    /* Real SD photo present -> paints photo badge slot + Peek card, auto-clears at 2000ms */
+    /* Real SD photo present -> isolated badge update writes only 576 px (44x reduction!) */
     fc_hud_set_target_has_photo(&hud, true);
+    assert(fc_hud_render(&hud, &st, osd, 500));
+    assert(hud.pixels_written_last_frame == 576u);
+    assert(osd[10 * FC_SCREEN_W + 10] == 4u); /* Unified FCRD PAL_WHITE = 4 */
+
     fc_hud_trigger_peek(&hud, 1000);
     assert(fc_hud_render(&hud, &st, osd, 1000));
-    assert(osd[10 * FC_SCREEN_W + 10] == 2); /* Real photo badge slot active */
     assert(!fc_hud_render(&hud, &st, osd, 2000));
     assert(fc_hud_render(&hud, &st, osd, 3000)); /* Auto-cleared */
     assert(!hud.peek_visible);
 
-    /* Switching to a target without a photo clears the thumbnail slot cleanly */
+    /* Switching to a target without a photo clears ONLY the 24x24 badge (576 px) */
     fc_hud_set_target_has_photo(&hud, false);
     assert(fc_hud_render(&hud, &st, osd, 3100));
-    assert(osd[10 * FC_SCREEN_W + 10] == 1);
+    assert(hud.pixels_written_last_frame == 576u);
+    assert(osd[10 * FC_SCREEN_W + 10] == 1u);
 }
 
 static void test_flash_fallback_pack_budget(void) {

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Safety-gated, one-change-per-flash firmware patch engine.
+"""Safety-gated firmware patch engine & XYX-4M resource allowlist verifier.
 
-Enforces hard invariants learned from kc02-fw-mod & hx3302b-x9s-camera:
-1. Refuses patches that touch protected regions (boot header without explicit
-   checksum fix, SD updater range, or >= 0x290000 settings/photo tail).
-2. Enforces exact-size / non-overflowing SFAT asset replacement with zero-pad.
-3. Enforces one-change-per-flash by default unless --allow-multi is passed.
-4. Verifies expected stock bytes before patching so wrong-board dumps abort.
+Enforces hard brick-prevention invariants (active even under `python -O`):
+  1. Protects boot header (0x000000..0x000200), entire app code + DestBin.bin
+     updater + resource table (0x000200..0x070BDF), and XYX internal photo
+     store (0x1E0000..0x400000).
+  2. Parses and validates the 60-entry <II resource table at 0x070A00.
+  3. Refuses unlisted writes, slot overflows, stock-byte mismatches, and
+     multi-patch bundles unless allow_multi=True is explicitly requested.
 """
 
 from __future__ import annotations
@@ -14,10 +15,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 from typing import Iterable
+import struct
 
 DEFAULT_PROTECTED_RANGES = (
     (0x000000, 0x000200, "512-byte boot header"),
-    (0x290000, 0x400000, "settings block & internal card-free photo store"),
+    (0x016000, 0x018500, "DestBin.bin SD updater routine"),
+    (0x070A00, 0x070BE0, "60-entry resource table"),
+    (0x1E0000, 0x400000, "XYX internal card-free photo store"),
+)
+
+XYX4M_ASSET_ONLY_PROTECTED_RANGES = (
+    (0x000000, 0x070BE0, "boot header, app code, DestBin.bin updater, and resource table"),
+    (0x1E0000, 0x400000, "XYX internal card-free photo store"),
 )
 
 
@@ -31,13 +40,36 @@ class PatchOp:
     offset: int
     expected_old: bytes
     new_bytes: bytes
-    slot_size: int | None = None  # If set, zero-pads new_bytes to exact slot_size
+    slot_size: int | None = None
+
+
+def parse_xyx4m_resource_table(image: bytes, table_base: int = 0x070A00, count: int = 60) -> list[tuple[int, int]]:
+    """Parse and validate the 60-entry little-endian <II resource table."""
+    if len(image) < table_base + count * 8:
+        raise PatchSafetyError("Firmware image too small for resource table.")
+    slots: list[tuple[int, int]] = []
+    prev_end = table_base + count * 8
+    for idx in range(count):
+        rel_off, sz = struct.unpack_from("<II", image, table_base + idx * 8)
+        abs_off = table_base + rel_off
+        if abs_off < prev_end or sz == 0 or abs_off + sz > 0x1E0000:
+            raise PatchSafetyError(
+                f"Resource table entry [{idx}] invalid or overlapping: "
+                f"abs=0x{abs_off:06x}, sz={sz}, prev_end=0x{prev_end:06x}"
+            )
+        slots.append((abs_off, sz))
+        prev_end = abs_off + sz
+    return slots
 
 
 def fix_boot_header_checksum(image: bytearray) -> None:
     image[0x0C] = 0
     total = sum(image[0:512]) % 256
     image[0x0C] = (256 - total) % 256
+
+
+def image_sha256(data: bytes | bytearray) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def apply_patches(
@@ -81,13 +113,14 @@ def apply_patches(
                     f"(0x{p_start:06x}-0x{p_end:06x})."
                 )
 
-        if op.expected_old:
-            actual = bytes(out[op.offset : op.offset + len(op.expected_old)])
-            if actual != op.expected_old:
-                raise PatchSafetyError(
-                    f"Patch '{op.name}' stock-byte mismatch at 0x{op.offset:06x}: "
-                    f"expected {op.expected_old.hex()}, got {actual.hex()}. Wrong firmware build?"
-                )
+        if not op.expected_old:
+            raise PatchSafetyError(f"Patch '{op.name}' must provide non-empty expected_old bytes.")
+        actual = bytes(out[op.offset : op.offset + len(op.expected_old)])
+        if actual != op.expected_old:
+            raise PatchSafetyError(
+                f"Patch '{op.name}' stock-byte mismatch at 0x{op.offset:06x}: "
+                f"expected {op.expected_old.hex()}, got {actual.hex()}. Wrong firmware build?"
+            )
 
         out[op.offset : end] = payload
 
@@ -95,7 +128,3 @@ def apply_patches(
         fix_boot_header_checksum(out)
 
     return out
-
-
-def image_sha256(data: bytes | bytearray) -> str:
-    return hashlib.sha256(data).hexdigest()

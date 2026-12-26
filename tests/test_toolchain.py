@@ -66,11 +66,25 @@ class TestFirmwareAnalyzerAndPatcher(unittest.TestCase):
     def test_patch_safety_guards(self) -> None:
         stock = bytes(self._make_synthetic_fw())
 
-        # Blocks touching >= 0x290000 protected settings/photo tail
+        # Blocks touching >= 0x1E0000 XYX internal photo store (closes 704 KiB gap!)
         with self.assertRaises(patch_manifest.PatchSafetyError):
             patch_manifest.apply_patches(
                 stock,
-                [patch_manifest.PatchOp("bad-tail", 0x290000, b"\xFF", b"\x00")],
+                [patch_manifest.PatchOp("bad-tail", 0x1E0000, b"\xFF", b"\x00")],
+            )
+
+        # Blocks touching DestBin.bin SD updater routine (0x016000..0x018500)
+        with self.assertRaises(patch_manifest.PatchSafetyError):
+            patch_manifest.apply_patches(
+                stock,
+                [patch_manifest.PatchOp("bad-updater", 0x0174F0, b"\xFF", b"\x00")],
+            )
+
+        # Blocks touching 60-entry resource table (0x070A00..0x070BE0)
+        with self.assertRaises(patch_manifest.PatchSafetyError):
+            patch_manifest.apply_patches(
+                stock,
+                [patch_manifest.PatchOp("bad-table", 0x070A00, b"\xFF", b"\x00")],
             )
 
         # Blocks >1 change unless allow_multi=True
@@ -87,7 +101,14 @@ class TestFirmwareAnalyzerAndPatcher(unittest.TestCase):
         with self.assertRaises(patch_manifest.PatchSafetyError):
             patch_manifest.apply_patches(
                 stock,
-                [patch_manifest.PatchOp("overflow", 0x10000, b"", b"ABCD", slot_size=3)],
+                [patch_manifest.PatchOp("overflow", 0x10000, b"\xFF", b"ABCD", slot_size=3)],
+            )
+
+        # Blocks empty expected_old
+        with self.assertRaises(patch_manifest.PatchSafetyError):
+            patch_manifest.apply_patches(
+                stock,
+                [patch_manifest.PatchOp("no-expected", 0x10000, b"", b"AB")],
             )
 
         # Zero-pads undersized SFAT replacement cleanly

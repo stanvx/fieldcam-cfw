@@ -12,9 +12,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import re
 import struct
-import sys
 
 UPDATER_CANDIDATES = (
     b"DestBin.bin",
@@ -86,25 +84,39 @@ def find_string_hits(data: bytes, needles: tuple[bytes, ...]) -> dict[str, list[
 
 
 def scan_gc0310_init_candidates(data: bytes) -> list[str]:
-    """Heuristic scan for GC0310 I2C init tables (FE 00 / FE 01 page switches).
+    """Scan for pair-aligned GC0310 I2C init tables (FE F0 reset + page switches).
 
-    GC0310 init tables contain repeated 2-byte [reg, val] pairs with page switch
-    commands (0xFE, 0x00), (0xFE, 0x01), (0xFE, 0x02) within a ~512-byte window.
+    Matches both classic (FE 00/01/02) and XYX-4M GC0310 tables (FE F0 reset
+    followed by pages 00, 01, 03 and FF FF terminator).
     """
     candidates: list[str] = []
     idx = 0
     while True:
-        pos = data.find(b"\xFE\x00", idx)
+        pos = data.find(b"\xFE\xF0", idx)
         if pos == -1:
             break
-        window = data[pos : pos + 512]
-        if b"\xFE\x01" in window and b"\xFE\x02" in window:
+        window = data[pos : pos + 768]
+        if b"\xFE\x00" in window and b"\xFE\x01" in window and (b"\xFF\xFF" in window or b"\xFE\x03" in window):
             candidates.append(f"0x{pos:06x}")
             idx = pos + 512
             if len(candidates) >= 10:
                 break
         else:
             idx = pos + 2
+    if not candidates:
+        idx = 0
+        while True:
+            pos = data.find(b"\xFE\x00", idx)
+            if pos == -1:
+                break
+            window = data[pos : pos + 512]
+            if b"\xFE\x01" in window and b"\xFE\x02" in window:
+                candidates.append(f"0x{pos:06x}")
+                idx = pos + 512
+                if len(candidates) >= 10:
+                    break
+            else:
+                idx = pos + 2
     return candidates
 
 

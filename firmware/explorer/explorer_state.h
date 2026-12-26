@@ -99,7 +99,8 @@ typedef struct {
     uint32_t checksum;           /* 32-bit additive sum of bytes [0..507] */
 } fieldcam_state_t;
 
-_Static_assert(sizeof(fieldcam_state_t) == 512, "STATE.BIN must be exactly 512 bytes");
+/* Strict C99 compile-time size assertion (passes -std=c99 -pedantic-errors). */
+typedef char fc_state_size_must_be_512[(sizeof(fieldcam_state_t) == 512) ? 1 : -1];
 
 void                fc_state_init_default(fieldcam_state_t *st);
 uint32_t            fc_state_compute_checksum(const fieldcam_state_t *st);

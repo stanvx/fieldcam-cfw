@@ -19,7 +19,6 @@ import argparse
 import base64
 import json
 from pathlib import Path
-import struct
 
 
 def encode_png_data_uri(path: Path) -> str:
@@ -32,11 +31,20 @@ def load_menu_icons(menu_dir: Path | None) -> dict[str, str]:
     icons: dict[str, str] = {}
     if not menu_dir or not menu_dir.is_dir():
         return icons
-    for name in ("shoot", "video", "quest", "album", "music", "arcade", "settings"):
+    file_map = {
+        "shoot": "shoot",
+        "video": "video_camcorder",
+        "quest": "quest",
+        "album": "album",
+        "music": "music",
+        "arcade": "arcade",
+        "settings": "settings",
+    }
+    for key, stem in file_map.items():
         for ext in (".png", ".jpg", ".jpeg"):
-            p = menu_dir / f"{name}{ext}"
+            p = menu_dir / f"{stem}{ext}"
             if p.is_file():
-                icons[name] = encode_png_data_uri(p)
+                icons[key] = encode_png_data_uri(p)
                 break
     return icons
 
@@ -61,21 +69,21 @@ def load_frame_overlays(frames_dir: Path | None) -> dict[str, str]:
     return frames
 
 
-def load_card_images(cards_dir: Path | None) -> dict[str, str]:
+def load_card_images(cards_dir: Path | None) -> tuple[dict[str, str], dict[str, str]]:
+    """Deduplicate card URIs (saves ~1.45 MB): store once by ID + tiny label->ID alias map."""
     cards: dict[str, str] = {}
+    aliases: dict[str, str] = {}
     if not cards_dir or not cards_dir.is_dir():
-        return cards
+        return cards, aliases
     for p in sorted(cards_dir.iterdir()):
         if not p.is_file() or p.suffix.lower() not in (".png", ".jpg", ".jpeg"):
             continue
-        stem = p.stem
-        # Match "11_LEAF" -> key "11" and "LEAF"
-        parts = stem.split("_", 1)
+        parts = p.stem.split("_", 1)
         uri = encode_png_data_uri(p)
-        if parts[0].isdigit():
-            cards[str(int(parts[0]))] = uri
-        cards[parts[-1].upper()] = uri
-    return cards
+        key = str(int(parts[0])) if parts[0].isdigit() else p.stem.upper()
+        cards[key] = uri
+        aliases[parts[-1].upper()] = key
+    return cards, aliases
 
 
 def load_quests(txt_path: Path) -> list[dict]:
@@ -259,7 +267,8 @@ function bootTitle() {
 }
 function getCardImage(item) {
   if (!state.sdHasCards) return null;
-  const img = cardImgs[item.spriteId] || cardImgs[item.label];
+  const aliasKey = (DATA.cardAliases || {})[item.label];
+  const img = cardImgs[item.spriteId] || (aliasKey ? cardImgs[aliasKey] : null);
   return (img && img.complete && img.naturalWidth > 0) ? img : null;
 }
 
@@ -287,9 +296,11 @@ function updateConfigPreview() {
   document.getElementById('configPreview').textContent = lines.join('\\n');
 }
 
+let sharedAudioCtx = null;
 function beep(freq, dur) {
   try {
-    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (!sharedAudioCtx) sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const ac = sharedAudioCtx;
     const o = ac.createOscillator();
     const g = ac.createGain();
     o.type = 'triangle';
@@ -581,11 +592,11 @@ document.getElementById('btnShutter').onclick = () => {
 };
 document.getElementById('btnPeek').onclick = () => { state.screen = 'VIEWFINDER'; state.peekUntil = performance.now() + 2000; beep(640, 0.05); };
 document.getElementById('btnUp').onclick = () => {
-  if (state.screen === 'MENU') { state.menuSel = (state.menuSel + 3) % 4; return; }
+  if (state.screen === 'MENU') { state.menuSel = (state.menuSel + 5) % 6; return; }
   state.targetIdx = (state.targetIdx + 4) % 5;
 };
 document.getElementById('btnDown').onclick = () => {
-  if (state.screen === 'MENU') { state.menuSel = (state.menuSel + 1) % 4; return; }
+  if (state.screen === 'MENU') { state.menuSel = (state.menuSel + 1) % 6; return; }
   state.targetIdx = (state.targetIdx + 1) % 5;
 };
 document.getElementById('btnLeft').onclick = () => { state.hudEnabled = !state.hudEnabled; };
@@ -638,18 +649,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
 
+    card_images, card_aliases = load_card_images(args.cards_dir)
     payload = {
         "quests": load_quests(args.quests),
         "menuIcons": load_menu_icons(args.menu_dir),
-        "cardImages": load_card_images(args.cards_dir),
+        "cardImages": card_images,
+        "cardAliases": card_aliases,
         "frameOverlays": load_frame_overlays(args.frames_dir),
     }
-    html = HTML_TEMPLATE.replace("__PAYLOAD_JSON__", json.dumps(payload))
+    html = HTML_TEMPLATE.replace("__PAYLOAD_JSON__", json.dumps(payload).replace("</", "<\\/"))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(html, encoding="utf-8")
     print(
-        f"Built interactive simulator: {args.out} "
-        f"({len(payload['menuIcons'])} menu icons, {len(payload['cardImages']) // 2} SD cards, "
+        f"Built interactive simulator: {args.out} ({len(html):,} B; "
+        f"{len(payload['menuIcons'])} menu icons, {len(card_images)} unique SD cards, "
         f"{len(payload['frameOverlays'])} 30x frames)"
     )
     return 0

@@ -1,6 +1,6 @@
 PYTHON ?= python3
 CC ?= cc
-CFLAGS ?= -std=c99 -Wall -Wextra -Werror -O2
+CFLAGS ?= -std=c99 -pedantic-errors -Wall -Wextra -Werror -O2
 
 .PHONY: all probe assets quests c-tests py-tests studio build check clean
 

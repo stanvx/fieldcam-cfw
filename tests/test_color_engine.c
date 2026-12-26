@@ -85,7 +85,7 @@ static void test_alchemy_and_paint_by_world(void) {
 
     uint8_t poster[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     uint8_t live[8]   = {10, 20, 30, 40, 50, 60, 70, 80};
-    uint8_t mask[1]   = {0b01010101}; /* Copy even pixels only */
+    uint8_t mask[1]   = {0x55}; /* Copy even pixels only (strict C99 hex) */
     fc_paint_by_world_apply_mask(poster, live, mask, 8);
     assert(poster[0] == 10 && poster[1] == 0 && poster[2] == 30 && poster[3] == 0);
 }

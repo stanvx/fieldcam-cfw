@@ -67,6 +67,19 @@ void fc_scan_roi_64(
     fc_roi_scan_t *out
 );
 
+/* Direct zero-copy 8x8 ROI sampler over a borrowed NV21 preview frame.
+   Samples center 25% ROI without copying the frame; selects LUT once per scan. */
+void fc_scan_nv21_roi_64(
+    const uint8_t *y_plane,
+    const uint8_t *vu_plane,
+    uint16_t width,
+    uint16_t height,
+    uint16_t y_stride,
+    uint16_t vu_stride,
+    fc_lighting_t lighting,
+    fc_roi_scan_t *out
+);
+
 /* Leaky-integrator charge meter (0..100). Returns true on rising lock-on edge. */
 void fc_color_meter_init(fc_color_meter_t *m, fc_color_t target);
 bool fc_color_meter_update(fc_color_meter_t *m, const fc_roi_scan_t *scan);

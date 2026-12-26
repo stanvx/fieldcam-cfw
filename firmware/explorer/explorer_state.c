@@ -65,12 +65,16 @@ bool fc_state_is_dex_caught(const fieldcam_state_t *st, uint16_t dex_entry_id) {
     return (st->dex_caught_bits[dex_entry_id >> 3u] & (uint8_t)(1u << (dex_entry_id & 7u))) != 0;
 }
 
+static const uint8_t NIBBLE_POPCOUNT[16] = {
+    0, 1, 1, 2, 1, 2, 2, 3,
+    1, 2, 2, 3, 2, 3, 3, 4
+};
+
 uint16_t fc_state_dex_caught_count(const fieldcam_state_t *st) {
     uint16_t count = 0;
-    for (uint16_t i = 0; i < FC_DEX_MAX_ITEMS; ++i) {
-        if (fc_state_is_dex_caught(st, i)) {
-            count++;
-        }
+    for (uint8_t i = 0; i < 32u; ++i) {
+        uint8_t b = st->dex_caught_bits[i];
+        count += (uint16_t)(NIBBLE_POPCOUNT[b & 0x0Fu] + NIBBLE_POPCOUNT[b >> 4u]);
     }
     return count;
 }
