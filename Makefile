@@ -46,10 +46,15 @@ build: studio color-lut
 		firmware/color_engine/color_engine.c \
 		tests/test_color_engine.c \
 		-o build/test_color_engine
+	$(CC) $(CFLAGS) -Ifirmware/explorer \
+		firmware/explorer/ux_features.c \
+		tests/test_ux_features.c \
+		-o build/test_ux_features
 
 c-tests: build
 	./build/test_explorer
 	./build/test_color_engine
+	./build/test_ux_features
 
 py-tests: build
 	$(PYTHON) -m unittest discover -s tests -v

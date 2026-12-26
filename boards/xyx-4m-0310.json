@@ -4,13 +4,21 @@
   "version_string": "XYX-4M / 0310+0310 / 3030-8",
   "soc_family": "ax329x-or1k-le",
   "isa": "or1k-le-no-delay-slots",
-  "flash_size_bytes": 4194304,
-  "protected_tail_start": 2686976,
+  "flash": {
+    "jedec_id": "5e40165e",
+    "chip_family": "Zbit ZB25VQ32",
+    "size_bytes": 4194304,
+    "verified_stock_sha256": "ad24cc906863fdd7ce79facb436bfda5106a6a1d7f8859330825d2bcf926953a",
+    "resource_table_offset": "0x070a00",
+    "resource_count": 60,
+    "internal_photo_store_start": "0x1e0000"
+  },
   "lcd": {
-    "driver_hint": "ST3030-8",
+    "driver_verified": "nv3030b",
     "width": 320,
     "height": 240,
-    "osd_bpp": 8
+    "osd_bpp": 8,
+    "chroma_key_byte": "0x8c"
   },
   "sensors": [
     { "role": "front", "model": "GC0310", "native_width": 640, "native_height": 480, "i2c_write_addr": "0x42" },
@@ -23,12 +31,25 @@
     "msc_interface": 4,
     "dump_method": "video050_loader",
     "loader_vid": "0x1908",
-    "loader_pid": "0x3319"
+    "loader_pid": "0x3319",
+    "loader_inquiry": "BuildWin / Video050Loader / 1.00",
+    "dump_verified_utc": "2026-12-26T05:41:00Z"
   },
   "updater": {
-    "sd_filename": "TBD_FROM_DUMP",
-    "candidate_filenames": ["DestBin.bin", "Xly100s.bin", "hx330x_sdk.bin"],
-    "selftest_filename": "SELFTEST.bin"
+    "sd_filename": "DestBin.bin",
+    "sd_filename_offset": "0x05e068",
+    "header_sum_mod256": 216
   },
-  "status": "recon-complete-awaiting-dump"
+  "verified_tier1_slots": {
+    "music_bg":    { "index": 0,  "offset": "0x070be0", "size": 37188, "dims": "320x240", "format": "baseline-420-jpeg" },
+    "frame_01":    { "index": 2,  "offset": "0x085f34", "size": 24984, "dims": "640x480", "format": "baseline-420-jpeg-black-key" },
+    "frame_02":    { "index": 3,  "offset": "0x08c0cc", "size": 29884, "dims": "640x480", "format": "baseline-420-jpeg-black-key" },
+    "frame_03":    { "index": 4,  "offset": "0x093588", "size": 26879, "dims": "640x480", "format": "baseline-420-jpeg-black-key" },
+    "frame_04":    { "index": 5,  "offset": "0x099e87", "size": 22926, "dims": "640x480", "format": "baseline-420-jpeg-black-key" },
+    "frame_05":    { "index": 6,  "offset": "0x09f815", "size": 19724, "dims": "640x480", "format": "baseline-420-jpeg-black-key" },
+    "main_menu":   { "index": 41, "offset": "0x149fb0", "size": 35240, "dims": "320x240", "format": "baseline-420-jpeg" },
+    "boot_splash": { "index": 53, "offset": "0x184e5e", "size": 19097, "dims": "320x240", "format": "baseline-420-jpeg" },
+    "settings_bg": { "index": 56, "offset": "0x1b8c51", "size": 45705, "dims": "320x240", "format": "baseline-420-jpeg" }
+  },
+  "status": "dump-verified-tier1-ready"
 }
