@@ -1,0 +1,7 @@
+[BACKYARD]
+# Format: SPRITE_ID,LABEL,HEX_SWATCH,PARENT_HINT
+11,LEAF,2ECC71,Find a bright green leaf on a bush or tree
+12,BUG,E74C3C,Spot a bug, ant, or beetle in the garden
+14,BARK,8B5A2B,Get close to rough tree bark
+01,RED,E74C3C,Find something bright red outside
+15,CLOUD,85C1E9,Look up and snap a cool cloud

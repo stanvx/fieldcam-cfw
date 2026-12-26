@@ -1,0 +1,7 @@
+[CAMPING]
+# Format: SPRITE_ID,LABEL,HEX_SWATCH,PARENT_HINT
+16,STICK,8B5A2B,Find an interesting forked stick
+17,ROCK,95A5A6,Spot a cool rock or pebble
+13,FLOWER,FF76A8,Find a flower or blossom
+18,SHADOW,34495E,Catch a fun shadow on the ground
+04,YELLOW,F1C40F,Spot something bright yellow

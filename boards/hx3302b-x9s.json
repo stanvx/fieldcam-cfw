@@ -1,0 +1,19 @@
+{
+  "board_id": "hx3302b-x9s",
+  "display_name": "X9S Kids Camera (HX3302B)",
+  "version_string": "3030B-20A1-20A1 V1.1",
+  "soc_family": "hx3302b-or1k-le",
+  "isa": "or1k-le-no-delay-slots",
+  "flash_size_bytes": 4194304,
+  "protected_tail_start": 2686976,
+  "lcd": { "driver_hint": "3030B", "width": 320, "height": 240, "osd_bpp": 8 },
+  "sensors": [{ "role": "front", "model": "BF20A1", "native_width": 640, "native_height": 480 }],
+  "usb": {
+    "vid": "0x349c",
+    "pid": "0x3301",
+    "product_string": "Generic HD video",
+    "dump_method": "vendor_0xCC_or_spi"
+  },
+  "updater": { "sd_filename": "Xly100s.bin", "hxsdk_supported": true },
+  "status": "reference-profile"
+}

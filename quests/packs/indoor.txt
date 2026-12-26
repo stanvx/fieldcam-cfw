@@ -1,0 +1,7 @@
+[INDOOR]
+# Format: SPRITE_ID,LABEL,HEX_SWATCH,PARENT_HINT
+19,TOY,E74C3C,Photograph a favourite toy
+20,WHEEL,5D6D7E,Find something with wheels
+21,BOOK,3498DB,Snap a colourful book cover
+23,SHINY,F1C40F,Find something shiny inside the house
+24,SOFT,FF76A8,Find something soft or fluffy

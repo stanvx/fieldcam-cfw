@@ -1,0 +1,23 @@
+{
+  "board_id": "kc02-v1",
+  "display_name": "HiMont KC02 (U8) v1",
+  "version_string": "KC02 v1",
+  "soc_family": "ax3292-or1k-le",
+  "isa": "or1k-le-no-delay-slots",
+  "flash_size_bytes": 4194304,
+  "protected_tail_start": 2686976,
+  "sfat_table_offset": 864768,
+  "sfat_asset_count": 97,
+  "lcd": { "driver_hint": "st3030b", "width": 320, "height": 240, "osd_bpp": 8 },
+  "sensors": [{ "role": "front", "model": "H63P", "native_width": 1280, "native_height": 720 }],
+  "usb": {
+    "vid": "0x1908",
+    "pid": "0x3283",
+    "alt_vid": "0x0219",
+    "alt_pid": "0x3280",
+    "msc_interface": 4,
+    "dump_method": "video050_loader_or_0xCD"
+  },
+  "updater": { "sd_filename": "DestBin.bin", "selftest_filename": "SELFTEST.bin" },
+  "status": "reference-profile"
+}

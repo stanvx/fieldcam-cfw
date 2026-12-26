@@ -1,0 +1,13 @@
+# Firmware dumps and backups (never commit copyrighted stock dumps or personal photos)
+firmware/dumps/
+firmware/loader-backups/
+*.bin
+!tests/fixtures/*.bin
+
+# Build outputs
+build/
+__pycache__/
+*.pyc
+*.o
+.venv/
+.DS_Store

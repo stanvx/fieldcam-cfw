@@ -1,0 +1,31 @@
+{
+  "profile_id": "default-explorer",
+  "owner_name": "",
+  "default_boot_title": "FIELD CAM",
+  "boot_subtitle": "EXPLORER CFW",
+  "camera_mode": "EXPLORER",
+  "menu_ribbon": ["SHOOT", "QUEST", "ALBUM", "MUSIC"],
+  "photo_quality": {
+    "photo_res": "NATIVE_VGA",
+    "target_width": 640,
+    "target_height": 480,
+    "sound_profile": "SOFT_SHUTTER",
+    "creative_look": "NATURAL"
+  },
+  "gatekeeper": {
+    "game_policy": "QUEST_REWARD",
+    "parent_hold_ms": 3000,
+    "lock_destructive_settings": true
+  },
+  "film_roll": {
+    "shots_per_roll": 24,
+    "hide_review_until_full": true
+  },
+  "hud": {
+    "peek_duration_ms": 2000,
+    "capture_toast_ms": 1500,
+    "show_rangefinder_brackets": true,
+    "keep_saved_jpegs_clean": true
+  },
+  "quest_packs": ["backyard", "indoor", "explorer_mix", "camping"]
+}

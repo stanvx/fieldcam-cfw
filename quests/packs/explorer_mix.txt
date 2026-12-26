@@ -1,0 +1,7 @@
+[EXPLORER]
+# Format: SPRITE_ID,LABEL,HEX_SWATCH,PARENT_HINT
+07,CIRCLE,F1C40F,Spot a circle shape anywhere
+25,CLOSE,85C1E9,Take a super close-up mystery shot
+26,SILLY,F1C40F,Take a silly selfie with the rear lens
+27,UP,2ECC71,Point the camera straight up
+28,TWINS,3498DB,Find two matching things side by side
