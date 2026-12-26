@@ -1,0 +1,179 @@
+"""Offline checks for the private XYX build. Never reads or writes a mounted card."""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+import build_xyx4m_tier1 as art
+import build_xyx4m_tier2 as fw
+from patch_manifest import parse_xyx4m_resource_table
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = ROOT / "build"
+OUT = BUILD / "xyx4m"
+
+
+def check(test, message):
+    if not test:
+        raise ValueError(message)
+
+
+def relocate(binary, base):
+    magic, n, count, done, length, bss, zero = struct.unpack_from("<7I", binary, 4)
+    check(magic == 0x4F4C4552 and n == length and not done and bss + zero == n
+          and 52 <= n and n + 8 * count + 4 == len(binary) <= 0xc0000,
+          "Bad app header")
+    value = 2166136261
+    for byte in binary[:-4]:
+        value = ((value ^ byte) * 16777619) & 0xffffffff
+    check(value == struct.unpack_from("<I", binary, len(binary) - 4)[0], "Bad SD checksum")
+    image = bytearray(binary[:length])
+    for meta, addend in struct.iter_unpack("<II", binary[n:-4]):
+        at, kind = meta & 0x1ffffff, (meta >> 25) & 63
+        check(at % 4 == 0 and 32 <= at <= bss - 4, f"Invalid relocation at {at}")
+        word = struct.unpack_from("<I", image, at)[0]
+        addr = (addend + (0 if meta >> 31 else base)) & 0xffffffff
+        if kind == 1:
+            word = addr
+        elif kind in (4, 5, 35):
+            half = addr if kind == 4 else (addr + (0x8000 if kind == 35 else 0)) >> 16
+            word = (word & 0xffff0000) | (half & 0xffff)
+        elif kind == 39:
+            word = (word & ~0x03e007ff) | ((addr & 0xf800) << 10) | (addr & 0x7ff)
+        elif kind == 6:
+            word = (word & 0xfc000000) | (((addr - base - at) >> 2) & 0x3ffffff)
+        else:
+            raise ValueError(f"Unknown relocation type {kind}")
+        struct.pack_into("<I", image, at, word)
+    image[8:32] = bytes(24)
+    return bytes(image[:bss])
+
+
+def verify_links(tc, objects):
+    binary = (OUT / "EXPLORER.BIN").read_bytes()
+    link = (ROOT / "firmware/xyx4m/app.ld").read_text()
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        for base in (0x020a7ff0, 0x02123454):
+            script = Path(tmp) / "app.ld"
+            script.write_text(link.replace(". = 0;", f". = {base:#x};"))
+            elf = Path(tmp) / "reference.elf"
+            raw = Path(tmp) / "reference.bin"
+            subprocess.run([tc / "or1kle-elf-ld", "-o", elf, "-T", script,
+                            "--no-warn-rwx-segments", *objects], check=True)
+            subprocess.run([tc / "or1kle-elf-objcopy", "-O", "binary", elf, raw], check=True)
+            actual = relocate(binary, base)
+            reference = raw.read_bytes()
+            check(len(reference) <= len(actual), "ELF section extends into BSS")
+            expected = reference.ljust(len(actual), b"\0")
+            if actual != expected:
+                at = next(i for i, pair in enumerate(zip(actual, expected)) if pair[0] != pair[1])
+                raise ValueError(f"SD relocation differs from ELF link at {base:#x} + {at:#x}")
+            print(f"PASS  Self relocation matches fresh link at {base:#010x} ({len(actual)} bytes)")
+    symbols = subprocess.check_output([tc / "or1kle-elf-nm", OUT / "host.elf"], text=True)
+    check("02015c28 T fc_host_entry" in symbols and "02016028 T fc_menu_ok" in symbols,
+          "Loader or OK callback address changed")
+
+
+def verify_flash():
+    stock = (ROOT / "firmware/dumps/xyx4m_stock_original.bin").read_bytes()
+    image = (BUILD / "DestBin.bin").read_bytes()
+    check(len(image) == len(stock) == 0x400000, "Wrong flash size")
+    check(hashlib.sha256(stock[:0x1e0000]).hexdigest() == art.EXPECTED_PREFIX_SHA256,
+          "Not the supported XYX-4M stock firmware")
+    expected = bytearray(stock)
+    table = parse_xyx4m_resource_table(stock)
+    for index, kind, w, h in art.SLOT_SPECS.values():
+        offset, size = table[index]
+        check(0x70be0 <= offset and offset + size <= 0x1e0000, "Resource outside asset region")
+        payload = image[offset:offset+size]
+        if kind == "jpg":
+            art.verify_jpeg_hw_compat(payload, w, h)
+        elif kind == "wav":
+            check(payload[:4] == b"RIFF" and payload[8:12] == b"WAVE", "Invalid sound asset")
+        else:
+            tile = w*h*3//2
+            check(index == 40 and size == 6*tile and payload == payload[:tile]*6,
+                  "Expected a matching focus ring for each of the six menu positions")
+        expected[offset:offset+size] = payload
+    host = (OUT / "host.bin").read_bytes()
+    check(0x400 < len(host) <= fw.HOST_MAX_LEN, "Host overflow")
+    expected[0x17e28:0x17e28+len(host)] = host
+    expected[0x1b3d4:0x1b3f4] = fw.build_gamemenu_trampoline()
+    for offset, word in [(0x6e890, 0x02016028), (0x5e248, 0x02015c28), (0x1b174, 0x9c600006)]:
+        struct.pack_into("<I", expected, offset, word)
+    check(expected == image, "Change outside the resource slots and five code patches")
+    print(f"PASS  4 MiB image, {len(art.SLOT_SPECS)} resource slots, updater and internal store unchanged")
+
+
+def files_for_sd():
+    files = {"EXPLORER.BIN": OUT / "EXPLORER.BIN", "EXPLORER/QUESTS.BIN": BUILD / "QUESTS.BIN"}
+    owner = os.environ.get("FIELDCAM_OWNER", "").upper()
+    if owner:
+        check(re.fullmatch(r"[A-Z0-9 '\-]{1,12}", owner), "Invalid owner label")
+        config = OUT / "CONFIG.TXT"
+        config.write_text(f"OWNER={owner}\nMODE=POINT_AND_SHOOT\nPHOTO_RES=NATIVE_VGA\n")
+        files["EXPLORER/CONFIG.TXT"] = config
+    quests = files["EXPLORER/QUESTS.BIN"].read_bytes()
+    magic, version, packs = struct.unpack_from("<4sHH", quests)
+    check(magic == b"WQST" and version == 1 and 1 <= packs <= 8 and len(quests) == 8+92*packs,
+          "Quest header invalid")
+    names = ["SHOOT", "VIDEO", "ALBUM", "SETTINGS", "QUEST", "MUSIC", "MONSTER"]
+    for i in range(packs):
+        ids = set()
+        for j in range(5):
+            sid, label = struct.unpack_from("<H4x10s", quests, 20 + 92*i + 16*j)
+            check(1 <= sid <= 87 and sid not in ids and label[0] and not label[-1], "Invalid clue")
+            ids.add(sid)
+            if sid > 6:
+                names.append(f"C{sid:03}")
+    for name in names:
+        path = f"CARDS/{name}.YCA"
+        card = (OUT / path).read_bytes()
+        side = 80 if name == "MONSTER" else 64
+        check(len(card) == 8+side*side*3//2 and card[:8] == struct.pack("<4sHH", b"FCYC", side, side),
+              f"Bad card {name}")
+        files[path] = OUT / path
+    for i in range(1, 6):
+        path = f"CARDS/F{i}.NVF"
+        data = (OUT / path).read_bytes()
+        check(len(data) == 28800 and 0 < data[:19200].count(0) < 19200, f"Bad frame {i}")
+        files[path] = OUT / path
+    return files
+
+
+def stage(name, files):
+    dest = BUILD / name
+    with tempfile.TemporaryDirectory(dir=BUILD) as temp:
+        draft = Path(temp) / name
+        for rel, src in files.items():
+            path = draft / rel
+            path.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(src, path)
+            check(src.read_bytes() == path.read_bytes(), f"Copy mismatch {rel}")
+        if dest.exists():
+            check(not dest.is_symlink() and dest.is_dir(), f"Unexpected path {dest}")
+            # Only replace a generated bundle. Preserve any added photos or settings.
+            extra = [p for p in dest.rglob("*") if p.is_symlink() or
+                     (p.is_file() and p.relative_to(dest).as_posix() not in files)]
+            check(not extra, f"Unexpected files in {dest}: {extra[:3]}")
+            dest.rename(Path(temp) / "previous")
+        draft.rename(dest)
+    digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+    (BUILD / f"{name}.sha256").write_text("".join(f"{digest(dest / f)}  {f}\n" for f in sorted(files)))
+    print(f"PASS  {len(files)} verified files in {dest}")
+
+
+if __name__ == "__main__":
+    verify_links(Path(sys.argv[1]), sys.argv[2:])
+    verify_flash()
+    bundle = files_for_sd()
+    stage("sd_only", bundle)
+    stage("sd_card", {**bundle, "DestBin.bin": BUILD / "DestBin.bin"})
+    print("Offline checks only. Camera acceptance is still required.")

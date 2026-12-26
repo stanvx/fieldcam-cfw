@@ -10,10 +10,10 @@
 #include <stdint.h>
 
 #define FC_XYX_SVC_MAGIC 0x46435859u /* 'FCXY' */
-#define FC_XYX_SVC_VER   2u
+#define FC_XYX_SVC_VER   3u
 
 /* Verified XYX-4M message queue event codes (fw_msg_recv & 0xFF) */
-#define XYX_EV_TICK       0x0Bu /* 11: periodic game tick */
+#define XYX_EV_TICK       0x0Bu /* stock game tick, variable rate */
 #define XYX_EV_OK         0x1Bu /* 27: Shutter / OK */
 #define XYX_EV_UP         0x1Du /* 29: Up */
 #define XYX_EV_DOWN       0x1Eu /* 30: Down */
@@ -49,7 +49,7 @@ typedef struct {
     void     (*present)(void);
     void     (*pause_cam)(void);
     void     (*disp_en)(uint32_t enable);
-    void     (*set_tick)(uint32_t ms);
+    void     (*clear_screen)(uint32_t luma);
 
     /* Events & timing */
     uint32_t (*msg_recv)(void *queue, uint8_t *err_out);

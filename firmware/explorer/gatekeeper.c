@@ -80,7 +80,7 @@ void fc_settings_cycle_game_policy(fieldcam_state_t *st) {
 }
 
 void fc_settings_cycle_photo_res(fieldcam_state_t *st) {
-    st->photo_res = (uint8_t)((st->photo_res + 1u) % FC_RES_COUNT);
+    st->photo_res = (uint8_t)((st->photo_res + 1u) % (FC_RES_CLEAN_2X + 1u));
     fc_state_seal(st);
 }
 

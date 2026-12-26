@@ -1,5 +1,7 @@
 # System Architecture — FieldCam CFW
 
+> This document describes the original design. See the [XYX-4M trial guide](XYX-TRIAL.md) for implemented controls, file locations, preview effects and hardware validation status.
+
 FieldCam CFW refactors kids'-camera firmware modding into a **generic, board-profile-driven, 7-component custom firmware platform** engineered for ~100 MHz, 2 MiB RAM, 8 KiB-cache AX329x / HX3302B (OR1K-LE) cameras.
 
 ## 1. Three-Tier Risk & Rollout Model

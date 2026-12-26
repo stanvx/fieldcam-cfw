@@ -15,9 +15,10 @@ jobs:
           python-version: "3.12"
       - name: Verify no copyrighted firmware dumps committed
         run: |
-          if find . -path ./.git -prune -o -name '*.bin' -print | grep -q .; then
+          if find . -path ./.git -prune -o -iname '*.bin' -print | grep -q .; then
             echo "ERROR: .bin firmware files must never be committed!"
             exit 1
           fi
+      - run: python -m pip install Pillow
       - name: Build and run strict C99 (-pedantic-errors) + Python test suite
         run: make check

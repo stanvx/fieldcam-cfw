@@ -3,8 +3,8 @@
   "owner_name": "",
   "default_boot_title": "FIELD CAM",
   "boot_subtitle": "EXPLORER CFW",
-  "camera_mode": "EXPLORER",
-  "menu_ribbon": ["SHOOT", "QUEST", "ALBUM", "MUSIC"],
+  "camera_mode": "POINT_AND_SHOOT",
+  "menu_ribbon": ["SHOOT", "VIDEO", "ALBUM", "SETTINGS", "FIELD DEX", "MUSIC"],
   "photo_quality": {
     "photo_res": "NATIVE_VGA",
     "target_width": 640,

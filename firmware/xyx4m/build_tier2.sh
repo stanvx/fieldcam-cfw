@@ -1,6 +1,7 @@
 #!/bin/sh
 # FieldCam CFW — Compile XYX-4M Tier 2 Host (host.bin) & Native EXPLORER.BIN
 set -eu
+umask 077
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 TC=${OR1KLE_PREFIX:-/Volumes/MacDev/fieldcam-toolchain/prefix}/bin
@@ -14,14 +15,16 @@ fi
 
 CF="-std=c99 -O2 -fno-pic -mhard-div -mhard-mul -ffreestanding -nostdlib -fno-jump-tables -Wall -Wextra -Werror"
 
-echo "==> [1/4] Compiling boot-safe XYX-4M host.bin (RAM 0x02015c28)"
+make -C "$ROOT" check PYTHON="$ROOT/.venv/bin/python"
+
+echo "==> [1/4] Compiling XYX-4M host.bin (RAM 0x02015c28)"
 "$TC/or1kle-elf-gcc" $CF -I"$ROOT/firmware/xyx4m" -c "$ROOT/firmware/xyx4m/host.c" -o "$OUT/host.o"
 "$TC/or1kle-elf-ld" -o "$OUT/host.elf" -T "$ROOT/firmware/xyx4m/host.ld" --no-warn-rwx-segments \
   --defsym fw_game_get_fb=0x02018130 \
   --defsym fw_game_present=0x020190bc \
   --defsym fw_game_pause_cam=0x02018fb4 \
   --defsym fw_game_disp_en=0x02003adc \
-  --defsym fw_game_set_tick=0x0200ac98 \
+  --defsym fw_menu_ok=0x020137e4 --defsym fw_launch_explorer=0x020191d4 --defsym fw_clear_screen=0x0200ac98 \
   --defsym fw_msg_recv=0x0201be50 \
   --defsym fw_now_ms=0x0201bfa8 \
   --defsym fw_sleep_ms=0x0201bfc8 \
@@ -70,17 +73,15 @@ fi
 echo "==> [2/4] Compiling self-relocating native EXPLORER.BIN"
 "$TC/or1kle-elf-as" "$ROOT/firmware/xyx4m/crt0.S" -o "$OUT/crt0_s.o"
 "$TC/or1kle-elf-gcc" $CF -I"$ROOT/firmware/xyx4m" -c "$ROOT/firmware/xyx4m/crt0.c" -o "$OUT/crt0_c.o"
-"$TC/or1kle-elf-gcc" $CF -I"$ROOT/firmware/xyx4m" -I"$ROOT/firmware/explorer" -I"$ROOT/firmware/color_engine" \
-  -c "$ROOT/firmware/xyx4m/explorer_app.c" -o "$OUT/explorer_app.o"
-"$TC/or1kle-elf-gcc" $CF -I"$ROOT/firmware/xyx4m/freestanding" -I"$ROOT/firmware/explorer" \
-  -c "$ROOT/firmware/explorer/explorer_state.c" -o "$OUT/explorer_state.o"
-"$TC/or1kle-elf-gcc" $CF -I"$ROOT/firmware/xyx4m/freestanding" -I"$ROOT/firmware/color_engine" \
-  -c "$ROOT/firmware/color_engine/color_engine.c" -o "$OUT/color_engine.o"
-"$TC/or1kle-elf-gcc" $CF -c "$ROOT/firmware/xyx4m/freestanding/libc_shim.c" -o "$OUT/libc_shim.o"
-
-"$TC/or1kle-elf-ld" -q -o "$OUT/explorer.elf" -T "$ROOT/firmware/xyx4m/app.ld" --no-warn-rwx-segments \
-  -Map "$OUT/explorer.map" "$OUT/crt0_s.o" "$OUT/crt0_c.o" "$OUT/explorer_app.o" \
-  "$OUT/explorer_state.o" "$OUT/color_engine.o" "$OUT/libc_shim.o"
+cd "$ROOT"
+objects=""
+for unit in xyx4m/explorer_app xyx4m/board explorer/explorer_state explorer/gatekeeper explorer/ux_features color_engine/color_engine capture/sharpness_gate xyx4m/freestanding/libc_shim; do
+  obj="$OUT/${unit##*/}.o"
+  "$TC/or1kle-elf-gcc" $CF -Ifirmware/xyx4m/freestanding -Ifirmware/explorer -Ifirmware/color_engine -Ifirmware/capture -c "firmware/$unit.c" -o "$obj"
+  objects="$objects $obj"
+done
+"$TC/or1kle-elf-ld" -q -o "$OUT/explorer.elf" -T firmware/xyx4m/app.ld --no-warn-rwx-segments \
+  -Map "$OUT/explorer.map" "$OUT/crt0_s.o" "$OUT/crt0_c.o" $objects
 
 python3 "$ROOT/tools/fw/mkexplorer.py" "$OUT/explorer.elf" "$OUT/EXPLORER.BIN"
 
@@ -90,7 +91,7 @@ echo "==> [3/4] Packing true-color NV21 studio cards (.YCA)"
   --monster "$ROOT/assets/color_lab/monster_red.png" \
   --out-dir "$OUT/CARDS"
 
-echo "==> [4/4] Building Tier 2 DestBin.bin (Studio Theme + Boot-Safe Host)"
+echo "==> [4/4] Building Tier 2 DestBin.bin (Studio Theme + SD Host)"
 cd "$ROOT"
 "$ROOT/.venv/bin/python" "$ROOT/tools/fw/build_xyx4m_tier1.py" \
   --stock "$ROOT/firmware/dumps/xyx4m_stock_original.bin" \
@@ -100,5 +101,6 @@ python3 "$ROOT/tools/fw/build_xyx4m_tier2.py" \
   --host-bin "$OUT/host.bin" \
   --out "$ROOT/build/DestBin.bin"
 
-echo "==> TIER 2 BUILD COMPLETE"
+"$ROOT/.venv/bin/python" tools/fw/verify_xyx4m.py "$TC" "$OUT/crt0_s.o" "$OUT/crt0_c.o" $objects
+echo "==> TIER 2 OFFLINE BUILD COMPLETE"
 ls -lh "$ROOT/build/DestBin.bin" "$OUT/EXPLORER.BIN"

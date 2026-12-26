@@ -17,7 +17,7 @@ void fc_state_init_default(fieldcam_state_t *st) {
     memset(st, 0, sizeof(*st));
     st->magic           = FC_STATE_MAGIC;
     st->version         = FC_STATE_VERSION;
-    st->camera_mode     = FC_MODE_EXPLORER;
+    st->camera_mode     = FC_MODE_POINT_AND_SHOOT;
     st->game_policy     = FC_GAMES_HIDDEN_HOLD;
     st->photo_res       = FC_RES_NATIVE_VGA;
     st->sound_profile   = FC_SOUND_SOFT;
@@ -221,7 +221,7 @@ void fc_state_apply_config_txt(fieldcam_state_t *st, const char *config_text) {
         } else if (str_eq(key, "PHOTO_RES")) {
             if (str_eq(val, "NATIVE_VGA")) st->photo_res = FC_RES_NATIVE_VGA;
             else if (str_eq(val, "CLEAN_2X")) st->photo_res = FC_RES_CLEAN_2X;
-            else if (str_eq(val, "5MP") || str_eq(val, "UPSCALE_5M")) st->photo_res = FC_RES_UPSCALE_5M;
+            else if (str_eq(val, "5MP") || str_eq(val, "4MP") || str_eq(val, "UPSCALE_5M")) st->photo_res = FC_RES_NATIVE_VGA;
         } else if (str_eq(key, "SOUND")) {
             if (str_eq(val, "SOFT") || str_eq(val, "SOFT_SHUTTER")) st->sound_profile = FC_SOUND_SOFT;
             else if (str_eq(val, "SILENT")) st->sound_profile = FC_SOUND_SILENT;
