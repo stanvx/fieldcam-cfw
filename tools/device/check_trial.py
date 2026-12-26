@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
@@ -27,8 +28,10 @@ def verify_card(sd: Path, manifest: Path = MANIFEST) -> int:
         if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise ValueError(f"Card file differs: {rel}")
         entries[rel] = digest
-    if not {"EXPLORER.BIN", "EXPLORER/QUESTS.BIN"} <= entries.keys():
+    if not {"EXPLORER.BIN", "ARCADE.BIN", "EXPLORER/QUESTS.BIN"} <= entries.keys():
         raise ValueError("Incomplete app manifest")
+    if entries["ARCADE.BIN"] != entries["EXPLORER.BIN"]:
+        raise ValueError("Arcade builds differ between loaders")
     return len(entries)
 
 
@@ -39,17 +42,43 @@ def photo(path: Path, scale: int):
         image.load()
 
 
-def video(path: Path):
-    result = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
-                             "-show_entries", "stream=width,height,codec_name:format=format_name",
+def decode_packets(file, packets, size):
+    frames = padding = 0
+    for packet in packets:
+        pos, n = int(packet.get("pos", -1)), int(packet.get("size", -1))
+        if pos < 8 or not 0 < n <= 4*1024*1024:
+            raise ValueError("Invalid AVI packet bounds")
+        file.seek(pos-8)
+        header, payload = file.read(8), file.read(n)
+        if len(payload) != n or int.from_bytes(header[4:], "little") != n:
+            raise ValueError("Truncated AVI packet")
+        # XYX writes a whole empty sector for a repeated video tick.
+        if frames and header[:4] == b"00dc" and n == 504 and not any(payload):
+            padding += 1
+            continue
+        with Image.open(BytesIO(payload)) as image:
+            if image.format != "JPEG" or image.size != size:
+                raise ValueError("Unexpected MJPEG frame")
+            image.load()
+        frames += 1
+    if not frames:
+        raise ValueError("No decodable video")
+    return frames, padding
+
+
+def video(path: Path, size=(640, 480)):
+    result = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
+                             "-show_entries", "stream=width,height,codec_name,nb_frames:format=format_name:packet=size,pos",
                              "-of", "json", str(path.resolve())], check=True, capture_output=True)
     info = json.loads(result.stdout)
     stream = info["streams"][0] if info.get("streams") else {}
+    packets = info.get("packets", [])
     if (info.get("format", {}).get("format_name") != "avi" or stream.get("codec_name") != "mjpeg"
-            or (stream.get("width"), stream.get("height")) != (640, 480)):
-        raise ValueError(f"Expected a 640x480 MJPEG AVI, found {stream}")
-    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(path.resolve()),
-                    "-map", "0:v:0", "-abort_on", "empty_output", "-f", "null", "-"], check=True)
+            or (stream.get("width"), stream.get("height")) != size
+            or int(stream.get("nb_frames", 0)) != len(packets)):
+        raise ValueError(f"Expected complete {size} MJPEG AVI, found {stream}")
+    with path.open("rb") as file:
+        return decode_packets(file, packets, size)
 
 
 if __name__ == "__main__":
@@ -66,8 +95,8 @@ if __name__ == "__main__":
                 photo(path, scale)
                 print(f"PASS  JPEG decoded at {640*scale}x{480*scale}")
         if args.video:
-            video(args.video)
-            print("PASS  640x480 MJPEG video decoded")
+            frames, padding = video(args.video)
+            print(f"PASS  640x480 MJPEG, {frames} decoded frames and {padding} empty sectors")
         if not all((args.native, args.enlarged, args.video)):
             print("Camera samples incomplete. Only supplied files were checked.")
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack a linked OR1K-LE ELF (linked at 0 with -q) into self-relocating EXPLORER.BIN."""
+"""Pack a linked OR1K-LE ELF (linked at 0 with -q) into self-relocating ARCADE.BIN."""
 from __future__ import annotations
 
 import struct

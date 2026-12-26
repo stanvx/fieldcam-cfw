@@ -57,7 +57,7 @@ def relocate(binary, base):
 
 
 def verify_links(tc, objects):
-    binary = (OUT / "EXPLORER.BIN").read_bytes()
+    binary = (OUT / "ARCADE.BIN").read_bytes()
     link = (ROOT / "firmware/xyx4m/app.ld").read_text()
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
         for base in (0x020a7ff0, 0x02123454):
@@ -77,8 +77,8 @@ def verify_links(tc, objects):
                 raise ValueError(f"SD relocation differs from ELF link at {base:#x} + {at:#x}")
             print(f"PASS  Self relocation matches fresh link at {base:#010x} ({len(actual)} bytes)")
     symbols = subprocess.check_output([tc / "or1kle-elf-nm", OUT / "host.elf"], text=True)
-    check("02015c28 T fc_host_entry" in symbols and "02016028 T fc_menu_ok" in symbols,
-          "Loader or OK callback address changed")
+    check("02015c28 T fc_host_entry" in symbols and "fc_menu_ok" not in symbols,
+          "Expected Games-only loader")
 
 
 def verify_flash():
@@ -95,6 +95,11 @@ def verify_flash():
         payload = image[offset:offset+size]
         if kind == "jpg":
             art.verify_jpeg_hw_compat(payload, w, h)
+        elif kind == "indexed":
+            pal, length = table[51]
+            check(index == 50 and payload == art.xyx_icons.restyle(stock[offset:offset+size],
+                                                                    stock[pal:pal+length]),
+                  "Wrong native camera icon bank")
         elif kind == "wav":
             check(payload[:4] == b"RIFF" and payload[8:12] == b"WAVE", "Invalid sound asset")
         else:
@@ -103,17 +108,21 @@ def verify_flash():
                   "Expected a matching focus ring for each of the six menu positions")
         expected[offset:offset+size] = payload
     host = (OUT / "host.bin").read_bytes()
-    check(0x400 < len(host) <= fw.HOST_MAX_LEN, "Host overflow")
+    check(b"ARCADE.BIN\0" in host and len(host) <= fw.HOST_MAX_LEN, "Invalid Arcade loader")
+    check(struct.unpack_from("<II", image, 0x6e88c) == (27, 0x020137e4),
+          "Native menu OK handler replaced")
+    check(struct.unpack_from("<4I", image, 0x5e24c) ==
+          (0x02016bac, 0x0201a278, 0x0201b2fc, 0x02017b5c), "Stock game table changed")
     expected[0x17e28:0x17e28+len(host)] = host
     expected[0x1b3d4:0x1b3f4] = fw.build_gamemenu_trampoline()
-    for offset, word in [(0x6e890, 0x02016028), (0x5e248, 0x02015c28), (0x1b174, 0x9c600006)]:
+    for offset, word in [(0x5e248, 0x02015c28), (0x1b174, 0x9c600006)]:
         struct.pack_into("<I", expected, offset, word)
-    check(expected == image, "Change outside the resource slots and five code patches")
+    check(expected == image, "Change outside the resource slots and four Games patches")
     print(f"PASS  4 MiB image, {len(art.SLOT_SPECS)} resource slots, updater and internal store unchanged")
 
 
 def files_for_sd():
-    files = {"EXPLORER.BIN": OUT / "EXPLORER.BIN", "EXPLORER/QUESTS.BIN": BUILD / "QUESTS.BIN"}
+    files = {"ARCADE.BIN": OUT / "ARCADE.BIN", "EXPLORER/QUESTS.BIN": BUILD / "QUESTS.BIN"}
     owner = os.environ.get("FIELDCAM_OWNER", "").upper()
     if owner:
         check(re.fullmatch(r"[A-Z0-9 '\-]{1,12}", owner), "Invalid owner label")
@@ -121,10 +130,11 @@ def files_for_sd():
         config.write_text(f"OWNER={owner}\nMODE=POINT_AND_SHOOT\nPHOTO_RES=NATIVE_VGA\n")
         files["EXPLORER/CONFIG.TXT"] = config
     quests = files["EXPLORER/QUESTS.BIN"].read_bytes()
+    check(quests in files["ARCADE.BIN"].read_bytes(), "Missing embedded Field Dex catalogue")
     magic, version, packs = struct.unpack_from("<4sHH", quests)
     check(magic == b"WQST" and version == 2 and packs == 28 and len(quests) == 8+92*packs,
           "Quest header invalid")
-    names = ["SHOOT", "VIDEO", "ALBUM", "SETTINGS", "QUEST", "MUSIC", "MONSTER"]
+    names = ["SHOOT", "ALBUM", "QUEST", "MUSIC", "ARCADE", "LAB", "MONSTER"]
     ids = set()
     for i in range(packs):
         page = set()
@@ -181,6 +191,7 @@ if __name__ == "__main__":
     verify_links(Path(sys.argv[1]), sys.argv[2:])
     verify_flash()
     bundle = files_for_sd()
-    stage("sd_only", bundle)
+    # Known v1/v2 Games loaders use the original name. Keep the flash bundle v4-only.
+    stage("sd_only", {**bundle, "EXPLORER.BIN": bundle["ARCADE.BIN"]})
     stage("sd_card", {**bundle, "DestBin.bin": BUILD / "DestBin.bin"})
     print("Offline checks only. Camera acceptance is still required.")

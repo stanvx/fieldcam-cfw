@@ -5,8 +5,8 @@
 ENTRY(fc_host_entry)
 SECTIONS {
   . = 0x02015c28;
-  .text : { KEEP(*(.text.entry)) . = 0x400; KEEP(*(.text.menu)) *(.text .text.*) }
-  ASSERT(fc_menu_ok == 0x02016028, "Wrong menu callback address")
+  .text : { KEEP(*(.text.entry)) *(.text .text.*) }
+  ASSERT(fc_host_entry == 0x02015c28, "Wrong Arcade entry address")
   .rodata : ALIGN(4) { *(.rodata .rodata.*) }
   .data : ALIGN(4) { *(.data .data.*) }
   .bss : ALIGN(4) { *(.bss .bss.* COMMON) }

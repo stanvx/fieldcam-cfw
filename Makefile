@@ -23,7 +23,7 @@ quests: assets
 		--packs-dir quests/packs \
 		--pak build/ASSETS.PAK --catalog quests/catalog_120.json --cards-dir assets/cards \
 		--txt-out build/QUESTS.TXT \
-		--bin-out build/QUESTS.BIN
+		--bin-out build/QUESTS.BIN --header-out build/quests.h
 
 studio: quests
 	$(PYTHON) studio/build_studio.py \
@@ -37,7 +37,7 @@ color-lut:
 
 .PHONY: xyx-tests
 xyx-tests: quests color-lut
-	$(CC) $(CFLAGS) -Ifirmware/explorer -Ifirmware/capture -Ifirmware/color_engine \
+	$(CC) $(CFLAGS) -Ibuild -Ifirmware/explorer -Ifirmware/capture -Ifirmware/color_engine \
 		firmware/explorer/explorer_state.c firmware/explorer/gatekeeper.c \
 		firmware/explorer/ux_features.c firmware/capture/sharpness_gate.c \
 		firmware/color_engine/color_engine.c tests/test_xyx.c -o build/test_xyx

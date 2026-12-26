@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Build FieldCam CFW Tier 2 (Studio Theme + EXPLORER.BIN Host) for XYX-4M.
+"""Build FieldCam CFW Tier 2 (Studio Theme + ARCADE.BIN Host) for XYX-4M.
 
 Strictly preserves:
   - Boot header & startup code  [0x000000, 0x017E28)  (includes DestBin.bin updater!)
   - Resource table              [0x070A00, 0x070BE0)
   - Internal photo store        [0x1E0000, 0x400000)
 
-Code patches (menu OK handler and user-entered Game mode, zero boot-path edits):
-  1. [0x017E28, 0x0187B8)  RAM 0x02015c28: EXPLORER.BIN SD host (isolated Game 0)
+Code patches (user-entered Game mode only, zero boot-path edits):
+  1. [0x017E28, 0x0187B8)  RAM 0x02015c28: ARCADE.BIN SD host (isolated Game 0)
   2. 0x05E248              RAM 0x0205c048: Game slot 0 fn ptr -> 0x02015c28
-  3. 0x01B3D4              RAM 0x020191d4: Game menu enter -> launch Game 0 (EXPLORER.BIN)
-  4. 0x06E890              RAM 0x0206c690: Main menu OK dispatch -> fc_menu_ok
-  5. 0x01B174              RAM 0x02018f74: Game (11) exit -> Main Menu (Mode 6)
+  3. 0x01B3D4              RAM 0x020191d4: Game menu enter -> launch Game 0 (ARCADE.BIN)
+  4. 0x01B174              RAM 0x02018f74: Game (11) exit -> Main Menu (Mode 6)
 """
 from __future__ import annotations
 
@@ -36,6 +35,7 @@ GAME_EXIT_MODE_FILE = 0x02018F74 - RAM_BASE + FILE_BASE          # 0x01B174
 MENU_OK_FILE = 0x0206C690 - RAM_BASE + FILE_BASE
 PROTECTED_RANGES = [
     (0x000000, 0x017E28, "boot header, startup code, and DestBin.bin SD updater"),
+    (0x06E838, 0x06E8A8, "native main menu and input callbacks"),
     (0x070A00, 0x070BE0, "resource table"),
     (0x1E0000, 0x400000, "internal photo store"),
 ]
@@ -101,10 +101,9 @@ def main() -> None:
 
     if hashlib.sha256(base[:0x70be0]).hexdigest() != "85399e2e31c277618dea3750cc2d9540a68a775a4db84b48271532090a84de94":
         sys.exit("Code or table differs from the supported XYX-4M revision")
-    if len(host) <= 0x400 or struct.unpack_from("<II", base, MENU_OK_FILE - 4) != (27, 0x020137E4):
-        sys.exit("Missing XYX-4M menu callback or mismatched OK handler")
+    if b"ARCADE.BIN\0" not in host or struct.unpack_from("<II", base, MENU_OK_FILE - 4) != (27, 0x020137E4):
+        sys.exit("Missing Arcade loader or mismatched native OK handler")
     out = bytearray(base)
-    struct.pack_into("<I", out, MENU_OK_FILE, HOST_RAM + 0x400)
 
     # 1. Verify expected stock words before patching
     old_ptr = struct.unpack_from("<I", out, GAME0_PTR_FILE)[0]
@@ -122,7 +121,7 @@ def main() -> None:
     tramp = build_gamemenu_trampoline()
     out[GAMEMENU_ENTER_FILE : GAMEMENU_ENTER_FILE + len(tramp)] = tramp
 
-    # Return directly to Main Menu (Mode 6) when FieldCam Explorer exits
+    # Return directly to Main Menu (Mode 6) when Arcade exits
     struct.pack_into("<I", out, GAME_EXIT_MODE_FILE, 0x9C600006)  # l.addi r3, r0, 6
 
     # 3. Hard fence verification against base Tier 1 image

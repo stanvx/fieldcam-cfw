@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import hashlib
+from io import BytesIO
+from PIL import Image
 import struct
 import sys
 import tempfile
@@ -18,6 +20,7 @@ import analyze  # noqa: E402
 import patch_manifest  # noqa: E402
 import probe  # noqa: E402
 import check_trial  # noqa: E402
+import xyx_icons  # noqa: E402
 
 
 class TestDeviceProbe(unittest.TestCase):
@@ -25,21 +28,38 @@ class TestDeviceProbe(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "EXPLORER").mkdir()
-            files = ("EXPLORER.BIN", "EXPLORER/QUESTS.BIN")
+            files = ("EXPLORER.BIN", "ARCADE.BIN", "EXPLORER/QUESTS.BIN")
             for name in files:
                 (root / name).write_bytes(b"bundle")
             digest = hashlib.sha256(b"bundle").hexdigest()
             manifest = root / "demo.sha256"
             manifest.write_text("".join(f"{digest}  {name}\n" for name in files))
-            self.assertEqual(check_trial.verify_card(root, manifest), 2)
+            self.assertEqual(check_trial.verify_card(root, manifest), 3)
             updater = root / "DeStBiN.BIN"
             updater.touch()
             with self.assertRaisesRegex(ValueError, "Updater present"):
                 check_trial.verify_card(root, manifest)
             updater.unlink()
-            (root / "EXPLORER.BIN").write_bytes(b"old")
+            (root / "ARCADE.BIN").write_bytes(b"old")
             with self.assertRaisesRegex(ValueError, "differs"):
                 check_trial.verify_card(root, manifest)
+
+    def test_xyx_video_padding(self):
+        jpeg = BytesIO()
+        Image.new("RGB", (16, 16)).save(jpeg, "JPEG")
+        frame = jpeg.getvalue()
+        def decode(*chunks):
+            packets, source = [], BytesIO()
+            for chunk in chunks:
+                source.write(struct.pack("<4sI", b"00dc", len(chunk)))
+                packets.append(dict(pos=source.tell(), size=len(chunk)))
+                source.write(chunk)
+            return check_trial.decode_packets(source, packets, (16, 16))
+
+        self.assertEqual(decode(frame, bytes(504), frame), (2, 1))
+        for chunks in [(bytes(504),), (frame, bytes(503)), (frame, bytes(503)+b"x"), (frame[:-20],)]:
+            with self.assertRaises((OSError, ValueError)):
+                decode(*chunks)
 
     def test_video_lst_parser(self) -> None:
         raw = (
@@ -136,6 +156,29 @@ class TestFirmwareAnalyzerAndPatcher(unittest.TestCase):
 
 
 class TestBuildOutputs(unittest.TestCase):
+    def test_native_icon_bank(self):
+        table, pixels = bytearray(), bytearray()
+        for w, h in xyx_icons.SIZES:
+            table.extend(struct.pack("<III", w, h, len(xyx_icons.SIZES)*12+len(pixels)))
+            pixels.extend(bytes(w*h))
+        stock = table + pixels
+        palette = bytes(4) + b"\0\0\x1f\0"*255
+        result = xyx_icons.restyle(stock, palette)
+        self.assertEqual(result[:len(table)], table)
+        icons = set()
+        for i, start, w, h in xyx_icons.sprites(result):
+            data = result[start:start+w*h]
+            if 7 <= i <= 31:
+                self.assertIn(0, data)
+                self.assertTrue(any(data))
+                icons.add(data)
+            else:
+                self.assertEqual(data, stock[start:start+w*h])
+        self.assertEqual(len(icons), 25)
+        stock[8] ^= 1
+        with self.assertRaisesRegex(ValueError, "layout"):
+            xyx_icons.restyle(stock, palette)
+
     def test_compiled_pak_and_quests_exist(self) -> None:
         pak = REPO_ROOT / "build" / "ASSETS.PAK"
         qbin = REPO_ROOT / "build" / "QUESTS.BIN"

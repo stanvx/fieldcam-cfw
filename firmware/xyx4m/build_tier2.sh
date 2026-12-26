@@ -1,5 +1,5 @@
 #!/bin/sh
-# FieldCam CFW — Compile XYX-4M Tier 2 Host (host.bin) & Native EXPLORER.BIN
+# FieldCam CFW — Compile XYX-4M Tier 2 Host (host.bin) & Native ARCADE.BIN
 set -eu
 umask 077
 
@@ -24,7 +24,7 @@ echo "==> [1/4] Compiling XYX-4M host.bin (RAM 0x02015c28)"
   --defsym fw_game_present=0x020190bc \
   --defsym fw_game_pause_cam=0x02018fb4 \
   --defsym fw_game_disp_en=0x02003adc \
-  --defsym fw_menu_ok=0x020137e4 --defsym fw_launch_explorer=0x020191d4 --defsym fw_clear_screen=0x0200ac98 \
+  --defsym fw_clear_screen=0x0200ac98 \
   --defsym fw_msg_recv=0x0201be50 \
   --defsym fw_now_ms=0x0201bfa8 \
   --defsym fw_sleep_ms=0x0201bfc8 \
@@ -70,20 +70,20 @@ if [ "$HOST_SZ" -gt 2448 ]; then
   exit 1
 fi
 
-echo "==> [2/4] Compiling self-relocating native EXPLORER.BIN"
+echo "==> [2/4] Compiling self-relocating native ARCADE.BIN"
 "$TC/or1kle-elf-as" "$ROOT/firmware/xyx4m/crt0.S" -o "$OUT/crt0_s.o"
 "$TC/or1kle-elf-gcc" $CF -I"$ROOT/firmware/xyx4m" -c "$ROOT/firmware/xyx4m/crt0.c" -o "$OUT/crt0_c.o"
 cd "$ROOT"
 objects=""
 for unit in xyx4m/explorer_app xyx4m/board explorer/explorer_state explorer/gatekeeper explorer/ux_features color_engine/color_engine capture/sharpness_gate xyx4m/freestanding/libc_shim; do
   obj="$OUT/${unit##*/}.o"
-  "$TC/or1kle-elf-gcc" $CF -Ifirmware/xyx4m/freestanding -Ifirmware/explorer -Ifirmware/color_engine -Ifirmware/capture -c "firmware/$unit.c" -o "$obj"
+  "$TC/or1kle-elf-gcc" $CF -Ibuild -Ifirmware/xyx4m/freestanding -Ifirmware/explorer -Ifirmware/color_engine -Ifirmware/capture -c "firmware/$unit.c" -o "$obj"
   objects="$objects $obj"
 done
 "$TC/or1kle-elf-ld" -q -o "$OUT/explorer.elf" -T firmware/xyx4m/app.ld --no-warn-rwx-segments \
   -Map "$OUT/explorer.map" "$OUT/crt0_s.o" "$OUT/crt0_c.o" $objects
 
-python3 "$ROOT/tools/fw/mkexplorer.py" "$OUT/explorer.elf" "$OUT/EXPLORER.BIN"
+python3 "$ROOT/tools/fw/mkexplorer.py" "$OUT/explorer.elf" "$OUT/ARCADE.BIN"
 
 echo "==> [3/4] Packing true-color NV21 studio cards (.YCA)"
 "$ROOT/.venv/bin/python" "$ROOT/tools/assets/pack_yuv_cards.py" \
@@ -103,4 +103,4 @@ python3 "$ROOT/tools/fw/build_xyx4m_tier2.py" \
 
 "$ROOT/.venv/bin/python" tools/fw/verify_xyx4m.py "$TC" "$OUT/crt0_s.o" "$OUT/crt0_c.o" $objects
 echo "==> TIER 2 OFFLINE BUILD COMPLETE"
-ls -lh "$ROOT/build/DestBin.bin" "$OUT/EXPLORER.BIN"
+ls -lh "$ROOT/build/DestBin.bin" "$OUT/ARCADE.BIN"

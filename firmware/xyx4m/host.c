@@ -2,10 +2,10 @@
  * FieldCam CFW — XYX-4M SD-Card Host (Tier 2)
  *
  * Linked at 0x02015c28 inside isolated Game 0 slot [0x02015c28, 0x020165b8) (2448 bytes).
- * Game slot 0 hosts the app. The menu OK callback dispatches to it.
+ * Game slot 0 hosts the app. Only Games dispatches to it.
  *
- * Loads EXPLORER.BIN from SD card root into aligned RAM, writes back D-cache, resets I-cache,
- * and invokes entry(&svc). If EXPLORER.BIN is absent or invalid, returns cleanly to menu.
+ * Loads ARCADE.BIN from SD card root into aligned RAM, writes back D-cache, resets I-cache,
+ * and invokes entry(&svc). If ARCADE.BIN is absent or invalid, returns cleanly to menu.
  */
 #include "xyx_svc.h"
 
@@ -96,13 +96,13 @@ void __attribute__((section(".text.entry"))) fc_host_entry(void)
     uint8_t *buf;
     int got;
 
-    fd = fw_f_open("EXPLORER.BIN", 1);
+    fd = fw_f_open("ARCADE.BIN", 1);
     if (fd < 0) {
         return;
     }
 
     size = fw_f_size(fd);
-    if (size < 56u || (size & 3u) || size > 0x0C0000u) { /* 32 B .. 768 KiB sanity cap */
+    if (size < 56u || (size & 3u) || size > 0x0C0000u) { /* 56 B .. 768 KiB sanity cap */
         fw_f_close(fd);
         return;
     }
@@ -138,17 +138,4 @@ void __attribute__((section(".text.entry"))) fc_host_entry(void)
     ((fc_explorer_entry_t)(void *)buf)(&g_svc);
 
     fw_free(buf);
-}
-
-// Only the menu OK event is redirected. Keep the factory camera available without SD.
-extern int fw_menu_ok(void *ui, unsigned phase, const unsigned *event);
-extern void fw_launch_explorer(void);
-
-int __attribute__((section(".text.menu"))) fc_menu_ok(void *ui, unsigned phase, const unsigned *event)
-{
-    const volatile uint8_t *sys = (const volatile uint8_t *)0x02075e38u;
-    if (phase != 1u || !event || *event || sys[96] > 5u) return 0;
-    if (sys[5] != 4u) return sys[96] == 0u ? fw_menu_ok(ui, phase, event) : 0;
-    fw_launch_explorer();
-    return 0;
 }

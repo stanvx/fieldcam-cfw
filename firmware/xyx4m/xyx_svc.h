@@ -2,7 +2,7 @@
  * FieldCam CFW — XYX-4M Hardware Service Table (Tier 2)
  *
  * Verified from XYX-4M / 0310+0310 / 3030-8 stock dump (OR1K-LE, no delay slots).
- * Passed by host.c (in isolated Game 0 slot 0x02015c28) to SD-loaded EXPLORER.BIN.
+ * Passed by host.c (in isolated Game 0 slot 0x02015c28) to SD-loaded ARCADE.BIN.
  */
 #ifndef FIELDCAM_XYX_SVC_H
 #define FIELDCAM_XYX_SVC_H
@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 #define FC_XYX_SVC_MAGIC 0x46435859u /* 'FCXY' */
-#define FC_XYX_SVC_VER   3u
+#define FC_XYX_SVC_VER   4u
 
 /* Verified XYX-4M message queue event codes (fw_msg_recv & 0xFF) */
 #define XYX_EV_TICK       0x0Bu /* stock game tick, variable rate */

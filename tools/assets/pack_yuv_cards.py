@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack studio PNG artwork into true-color NV21 (.YCA) cards for XYX-4M EXPLORER.BIN.
+"""Pack studio PNG artwork into true-color NV21 (.YCA) cards for XYX-4M ARCADE.BIN.
 
 Format (8-byte header + Y plane + interleaved VU plane):
   0..3: b"FCYC"
@@ -84,7 +84,8 @@ def main() -> None:
     if args.monster and os.path.isfile(args.monster):
         data = rgb_to_nv21(Image.open(args.monster), 80, 80, bg_rgb=(18, 22, 31))
         (out / "MONSTER.YCA").write_bytes(data)
-        count += 1
+        (out / "LAB.YCA").write_bytes(rgb_to_nv21(Image.open(args.monster), 64, 64, (30, 38, 54)))
+        count += 2
 
     from generate_sprites import PALETTE, SPRITE_SPECS, draw_icon
     for sid, name, kind, color, _ in SPRITE_SPECS:
@@ -105,7 +106,7 @@ def main() -> None:
             data[i] = max(1, data[i]) if opacity >= 128 else 0
         (out / f"F{int(src.name[:2])}.NVF").write_bytes(data)
 
-    for name in ("shoot", "video_camcorder", "album", "settings", "quest", "music"):
+    for name in ("shoot", "album", "arcade", "quest", "music"):
         icon = Image.open(cards_dir.parent / "menu" / f"{name}.png")
         (out / (name.split("_")[0].upper() + ".YCA")).write_bytes(
             rgb_to_nv21(icon, 64, 64, (30, 38, 54)))

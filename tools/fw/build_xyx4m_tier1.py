@@ -7,7 +7,7 @@ Hardened per docs/OPTIMIZATION-AUDIT-2026.md:
   - Supports single-slot builds (`--slot main_menu`) or full cohesive bundle (`--all`).
   - Exact pixel-aligned 2x3 main menu (x=58,158,258; y=72,178) + 2x2 block-averaged
     NV21 warm-gold focus ring (zero old-theme flash, zero border clipping).
-  - Zero dead procedural drawing code; requires real generated PNG assets.
+  - Native OSD sprites retain the stock dimensions, offsets and indexed palette.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import patch_manifest  # noqa: E402
+import xyx_icons  # noqa: E402
 
 # Immutable firmware prefix [0x000000, 0x1E0000) SHA-256 (excludes mutable internal photo store)
 EXPECTED_PREFIX_SHA256 = "02e35fc3071656a312ec185d4827e8113a3fd8bb984ce8ed9aadfe1cfe2a5385"
@@ -45,13 +46,12 @@ SLOT_SPECS = {
     "beep_46":      (46, "wav",    0,   0),
     "beep_47":      (47, "wav",    0,   0),
     "beep_48":      (48, "wav",    0,   0),
+    "status_icons": (50, "indexed", 0, 0),
     "boot_splash":  (53, "jpg",  320, 240),
     "settings_bg":  (56, "jpg",  320, 240),
     "usb_screen":   (58, "jpg",  320, 240),
     "battery_low":  (59, "jpg",  320, 240),
 }
-for _fi in range(7, 30):
-    SLOT_SPECS[f"frame_{_fi - 1:02d}"] = (_fi, "jpg", 640, 480)
 
 
 def load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -207,14 +207,14 @@ def render_main_menu_aligned(menu_dir: Path) -> Image.Image:
     d.text((160, 10), "FIELD CAM", fill=(245, 197, 66), anchor="mm", font=load_font(11))
 
     cells = [
-        (58,  72, "shoot.png",           "SHOOT"),
+        (58,  72, "shoot.png",           "CAMERA"),
         (158, 72, "video_camcorder.png", "VIDEO"),
-        (258, 72, "album.png",           "ALBUM"),
+        (258, 72, "album.png",           "GALLERY"),
         (58, 178, "settings.png",        "SETTINGS"),
-        (158,178, "quest.png",           "FIELD DEX"),
+        (158,178, "arcade.png",          "ARCADE"),
         (258,178, "music.png",           "MUSIC"),
     ]
-    font_lbl = load_font(11)
+    font_lbl = load_font(12)
     for cx, cy, fname, label in cells:
         d.rounded_rectangle(
             [cx - 40, cy - 40, cx + 40, cy + 40],
@@ -224,10 +224,10 @@ def render_main_menu_aligned(menu_dir: Path) -> Image.Image:
             width=2,
         )
         icon = Image.open(require_file(menu_dir / fname)).convert("RGBA").resize(
-            (52, 52), Image.Resampling.LANCZOS
+            (58, 58), Image.Resampling.LANCZOS
         )
-        im.paste(icon, (cx - 26, cy - 34), icon)
-        d.text((cx, cy + 28), label, fill=(248, 246, 240), anchor="mm", font=font_lbl)
+        im.paste(icon, (cx - 29, cy - 38), icon)
+        d.text((cx, cy + 29), label, fill=(248, 246, 240), anchor="mm", font=font_lbl)
     return im
 
 
@@ -257,7 +257,7 @@ def render_games_bg() -> Image.Image:
     im = Image.new("RGB", (320, 240), (18, 22, 31))
     d = ImageDraw.Draw(im)
     d.rounded_rectangle([14, 14, 305, 225], radius=16, fill=(24, 30, 44), outline=(56, 70, 96), width=2)
-    d.text((160, 32), "PLAY", fill=(245, 197, 66), anchor="mm", font=load_font(14))
+    d.text((160, 32), "ARCADE", fill=(245, 197, 66), anchor="mm", font=load_font(14))
     d.text((34, 126), "<<", fill=(245, 197, 66), anchor="mm", font=load_font(20))
     d.text((286, 126), ">>", fill=(245, 197, 66), anchor="mm", font=load_font(20))
     return im
@@ -288,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--frames-dir", type=Path, default=Path("assets/frames"))
     parser.add_argument("--sounds-dir", type=Path, default=Path("assets/sounds"))
     parser.add_argument("--slot", action="append", choices=sorted(SLOT_SPECS), help="Patch specific slot(s)")
-    parser.add_argument("--all", action="store_true", help="Build full 15-slot cohesive bundle")
+    parser.add_argument("--all", action="store_true", help="Build the complete theme")
     parser.add_argument("--out", type=Path, default=Path("build/DestBin.bin"))
     parser.add_argument("--preview-dir", type=Path, default=Path("build/xyx4m_tier1_preview"))
     args = parser.parse_args(argv)
@@ -324,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
             ]
             if name.startswith("frame_"):
                 fnum = int(name.split("_")[1]) - 1
-                img_obj = render_frame_640(args.frames_dir / studio_frames[fnum % len(studio_frames)])
+                img_obj = render_frame_640(args.frames_dir / studio_frames[fnum])
             else:
                 img_map = {
                     "boot_splash": lambda: Image.open(require_file(args.screens_dir / "boot_splash.png")).convert("RGB"),
@@ -338,8 +338,12 @@ def main(argv: list[str] | None = None) -> int:
                 }
                 img_obj = img_map[name]()
             payload = encode_baseline_420(img_obj, w, h, slot_sz)
-            if not name.startswith("frame_") or int(name.split("_")[1]) <= 5:
-                (args.preview_dir / f"{name}.jpg").write_bytes(payload)
+            (args.preview_dir / f"{name}.jpg").write_bytes(payload)
+        elif kind == "indexed":
+            pal, length = table_slots[51]
+            palette = stock[pal:pal+length]
+            payload = xyx_icons.restyle(stock[off:off+slot_sz], palette)
+            xyx_icons.preview(payload, palette).save(args.preview_dir / "status_icons.png")
         elif kind == "nv21":
             payload, ring_preview = encode_nv21_gold_focus_ring()
             if len(payload) != slot_sz:
