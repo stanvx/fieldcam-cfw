@@ -20,6 +20,9 @@ uint32_t xyx_calendar_seconds(void) { return RAM(uint32_t,0x72ba4); }
 /* Selected index (TILE_*) in the native Mode 7 Games carousel (0x02072820). */
 uint8_t xyx_game_slot(void) { return RAM(uint8_t,0x72820); }
 
+xyx_diag_t xyx_diag;
+static unsigned largest_free(void) { return FW(0x345a0,unsigned,void)(); }
+
 xyx_status_t xyx_status(void)
 {
     xyx_status_t st = { SYS(1), SYS(3), SYS(5), RAM(uint8_t,0x74ff4),
@@ -82,6 +85,7 @@ void xyx_preview(bool enable)
         CALL(0x3f42c);
         CALL(0x39458);
         SET(0x03adc,1);
+        SET(0x03e98,7); /* Preview uses mode 0. Every stock still screen needs 7. */
     }
 }
 
@@ -92,6 +96,7 @@ void xyx_click(unsigned style) { if (style != 1) SET(0x05cb8,style == 0 ? 43 : 4
    The stock wrapper discards the success flag before it returns. */
 bool xyx_photo(const fc_xyx_svc_t *s, unsigned w, unsigned h, char path[20])
 {
+    xyx_diag = (xyx_diag_t){1,LIST(56),0,0,largest_free()};
     if (SYS(5) != 4 || LIST(56) < 0 || LIST(56) > 4) return false;
     SET(0x33cb4,RAM(int8_t,0x767d5));
     RAM(int8_t,0x767d5) = FW(0x33dcc,int,void)();
@@ -99,12 +104,18 @@ bool xyx_photo(const fc_xyx_svc_t *s, unsigned w, unsigned h, char path[20])
     const char *name = NULL;
     int fd = FW(0x07268,int,int,const char **)(0,&name);
     bool ok = false;
+    xyx_diag.step = 2;
+    xyx_diag.fd = fd;
     if (fd >= 0) {
+        xyx_diag.step = 3;
         if (name && !strncmp(name,"PHOTO/",6) && strlen(name) < 20) {
             memcpy(path,name,strlen(name)+1);
             int rc = FW(0x40920,int,int,unsigned,unsigned,int,int,int)(fd,w,h,3,0,effect != 0);
             uint32_t size = s->f_size(fd);
             ok = rc >= 0 && size > 0;
+            xyx_diag.step = ok ? 0 : 4;
+            xyx_diag.rc = rc;
+            xyx_diag.size = size;
             if (ok) FW(0x0bcb0,void,int,unsigned)(-1,size);
         }
         s->f_close(fd);
@@ -133,7 +144,10 @@ bool xyx_decode(int fd, uint8_t *fb)
         uint8_t pad, wait; uint16_t zero; uint8_t *y, *vu;
         uint32_t source; int fd; uint16_t w,h;
     } job = {0,1,0,fb,fb+76800,0,fd,320,240};
-    return FW(0x40540,int,void *)(&job) >= 0;
+    xyx_diag = (xyx_diag_t){0,fd,0,FW(0x54808,unsigned,int)(fd),largest_free()};
+    xyx_diag.rc = FW(0x40540,int,void *)(&job);
+    if (xyx_diag.rc < 0) xyx_diag.step = 5;
+    return xyx_diag.rc >= 0;
 }
 
 /* Never recycle an old clip. The stock loop recorder can reclaim previous files. */

@@ -1,4 +1,5 @@
 /* Exercise the actual SD application, substituting only the board and service calls. */
+#define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,12 +37,18 @@ static uint32_t file_size(int fd)
     fseek(files[fd],p,SEEK_SET);
     return n;
 }
-static int read_data(int fd,void *p,uint32_t n) { return (int)fread(p,1,n,files[fd]); }
-static int write_data(int fd,const void *p,uint32_t n) { return (int)fwrite(p,1,n,files[fd]); }
+/* The card controller moves whole sectors straight to this address, so it needs a 16-byte cache line. */
+static void sector_aligned(const void *p,uint32_t n) { assert(n<512 || !((uintptr_t)p&15)); }
+static int read_data(int fd,void *p,uint32_t n) { sector_aligned(p,n); return (int)fread(p,1,n,files[fd]); }
+static int write_data(int fd,const void *p,uint32_t n) { sector_aligned(p,n); return (int)fwrite(p,1,n,files[fd]); }
 static int seek_file(int fd,uint32_t off,uint32_t whence) { return fseek(files[fd],off,whence); }
 static void cache(void *p,uint32_t length) { assert(p && length<=sizeof pixels); }
 static void nothing(void) {}
-static void *alloc_mem(uint32_t n,uint32_t align) { assert(align==64); return malloc(n); }
+static void *alloc_mem(uint32_t n,uint32_t align) {
+    void *p=NULL;
+    assert(align==64 && !posix_memalign(&p,align,n));
+    return p;
+}
 static uint8_t classics_open;
 static uint8_t *fb(uint32_t copy) { assert(!preview && !copy); return pixels; }
 static const fc_xyx_svc_t service={
@@ -93,6 +100,7 @@ const char *xyx_item(int idx,int *type)
     *type=idx==2?4:3;
     return idx==2?"PHOTO/PHO00001.JPG":"VIDEO/MOV00000.AVI";
 }
+xyx_diag_t xyx_diag;
 bool xyx_decode(int fd,uint8_t *data) { assert(files[fd]); decodes++; memset(data,128,sizeof pixels); return true; }
 bool xyx_record(const fc_xyx_svc_t *s) { assert(s==io); clips++; return true; }
 bool xyx_recording(void) { return clips!=0; }
@@ -208,12 +216,12 @@ static void test_shoot(void)
     assert(a->screen==SHOOT && !a->hunt && pixels[36*320+12]==scene.y);
     snapshot("shoot.nv21");
     snap();
-    assert(!jpeg_ok("truncated.jpg",640,480));
-    assert(!jpeg_ok("missing-eoi.jpg",640,480));
-    assert(!jpeg_ok("unaligned.jpg",640,480));
-    assert(jpeg_ok("sector.jpg",640,480));
-    assert(jpeg_ok("boundary.jpg",640,480));
-    for (unsigned i=0;i<sample_count;i++) assert(jpeg_ok(samples[i],640,480));
+    assert(jpeg_check("truncated.jpg",640,480));
+    assert(jpeg_check("missing-eoi.jpg",640,480));
+    assert(jpeg_check("unaligned.jpg",640,480));
+    assert(!jpeg_check("sector.jpg",640,480));
+    assert(!jpeg_check("boundary.jpg",640,480));
+    for (unsigned i=0;i<sample_count;i++) assert(!jpeg_check(samples[i],640,480));
     if (sample_count) printf("PASS  %u camera JPEGs accepted with their original sector tails\n",sample_count);
     assert(serial==1 && width==640 && !fc_state_dex_caught_count(&a->st));
     press(XYX_EV_LEFT); assert(hw.lens);

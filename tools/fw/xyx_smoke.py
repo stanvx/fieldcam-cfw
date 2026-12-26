@@ -11,6 +11,7 @@ SD = BUILD / "sd_card"
 SYS, FB, FRAME = RAM0+0x75e38, RAM0+0x90000, RAM0+0x88000
 PHOTO = "PHOTO/PHO00024.JPG"
 STATE = "EXPLORER/DEX.BIN"
+LOG = "EXPLORER/LOG.TXT"
 TILES, TILE_BYTES, SELECTED, GAME_FN = 8, 21600, RAM0+0x72820, RAM0+0x75f30
 STOCK_GAMES = [RAM0+a for a in (0x164a8, 0x16bac, 0x1a278, 0x1b2fc, 0x17b5c)]
 
@@ -171,7 +172,7 @@ def run(jpeg):
         name = mem.ram[start:mem.ram.index(0, start)].decode("ascii")
         opened.append(name)
         if c.r[4] != 1:
-            assert c.r[4] == 11 and name == STATE
+            assert c.r[4] == 11 and name in (STATE, LOG)
             files[name] = b""
         if name not in files:
             return 0xffffffff
@@ -182,15 +183,19 @@ def run(jpeg):
         name, handle = fds[c.r[3]]
         pos, n = c.r[4]-RAM0, c.r[5]
         assert 0 <= pos <= len(mem.ram)-n
+        assert n < 512 or pos % 16 == 0, f"Whole-sector transfer of {name} to unaligned {pos:#x}"
         if c.pc == RAM0+0x54494:
-            assert name == STATE
+            assert name in (STATE, LOG)
             return handle.write(mem.ram[pos:pos+n])
         data = handle.read(n)
         mem.ram[pos:pos+len(data)] = data
         return len(data)
 
+    effect, decoded = None, False
+
     def invalidate(c):
         # Model a legacy host losing CPU-copied bytes after its last complete sector.
+        assert not decoded, "stock follows a JPEG decode with 0x22f20, not 0x22ea4"
         addr, n = c.r[3:5]
         if addr == RAM0+0xb0000 and n % 512:
             end = addr-RAM0+n
@@ -200,7 +205,17 @@ def run(jpeg):
         name, handle = fds.pop(c.r[3])
         files[name] = handle.getvalue()
 
+    def display_mode(c):
+        nonlocal effect
+        effect = c.r[3]
+
+    def flush(c):
+        nonlocal decoded
+        decoded = False
+
     def snapshot(c):
+        # Every stock still screen (Gallery, Games, each built-in game) runs in display mode 7.
+        assert effect == 7, f"still screen shown in live display mode {effect}"
         frames.append(bytes(mem.ram[FB-RAM0:FB-RAM0+115200]))
 
     def viewfinder(c):
@@ -223,6 +238,8 @@ def run(jpeg):
         return 0
 
     def decode(c):
+        nonlocal decoded
+        decoded = True
         # Hardware JPEG decode job struct (board.c: xyx_decode): y_ptr at +4, vu_ptr at +8, fd at +16
         job = c.r[3]
         y_ptr = mem.r(job+4, 4)
@@ -240,13 +257,13 @@ def run(jpeg):
         0x402f8, 0x394dc, 0x42224, 0x03f4c, 0x03e98, 0x2f8f4, 0x40908, 0x3f42c,
         0x39458, 0x33cb4, 0x33dcc, 0x403c8, 0x0bcb0, 0x0172c, 0x31fa0, 0x3268c, 0x05cb8)}
     services = {
-        0x22ea4: invalidate, 0x343dc: allocate,
+        0x22ea4: invalidate, 0x22f20: flush, 0x03e98: display_mode, 0x343dc: allocate,
         0x542dc: fopen, 0x5441c: transfer, 0x54494: transfer, 0x543a4: close,
         0x54808: lambda c: len(fds[c.r[3]][1].getvalue()),
         0x5450c: lambda c: fds[c.r[3]][1].seek(c.r[4], c.r[5]),
         0x1bfa8: lambda c: now, 0x1be50: receive, 0x18130: lambda c: FB,
         0x190bc: snapshot, 0x1cac8: acquire, 0x302fc: viewfinder,
-        0x07268: new_photo, 0x40920: encode, 0x40540: decode,
+        0x345a0: lambda c: 2000000, 0x07268: new_photo, 0x40920: encode, 0x40540: decode,
     }
     stubs.update({RAM0+k: v for k, v in services.items()})
     cpu = CPU(mem, stubs)
@@ -274,8 +291,9 @@ def run(jpeg):
 
     def play(slot, *keys):
         """OK on a tile, then the stock game mode's enter routine."""
-        nonlocal events, heap
+        nonlocal events, heap, effect
         assert choose(slot) == loader
+        effect = 7  # The Games menu's enter routine (0x191d4) sets it on every path.
         events, heap = iter(keys), RAM0+0xb0000
         opened.clear()
         frames.clear()
@@ -303,7 +321,9 @@ def run(jpeg):
     assert int.from_bytes(files[STATE][508:], "little") == sum(files[STATE][:508])
     assert files[PHOTO] == jpeg and len(files[STATE]) == 512 and files[STATE][506] == 1
     print(f"PASS  Field Dex: {cpu.steps:,} instructions, first screen matches the C tests")
-    print("PASS  Field Dex: photo taken, star saved, Back returns to Games")
+    log = files[LOG].decode("ascii").splitlines()
+    assert log[0].startswith("PHOTO 1 0 3 0 ") and log[1].startswith("JPEG ") and " 1 255 216 " not in log[0]
+    print("PASS  Field Dex: photo taken, star saved, Back returns to Games. Log: " + "; ".join(log[:2]))
     first = {}
     for slot, name in ((1, "Colour Lab"), (2, "Studio")):
         assert play(slot, tick, tick, back) == 7 and camera
