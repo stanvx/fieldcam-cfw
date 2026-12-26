@@ -128,9 +128,13 @@ def load_card_sizes_rgba(
         left = (img.width - side) // 2
         top = (img.height - side) // 2
         sq = img.crop((left, top, left + side, top + side))
+        def _pixels(im):
+            getter = getattr(im, "get_flattened_data", im.getdata)
+            return list(getter())
+
         return (
-            list(sq.resize((24, 24), Image.Resampling.LANCZOS).getdata()),
-            list(sq.resize((64, 64), Image.Resampling.LANCZOS).getdata()),
+            _pixels(sq.resize((24, 24), Image.Resampling.LANCZOS)),
+            _pixels(sq.resize((64, 64), Image.Resampling.LANCZOS)),
         )
     except ImportError:
         with tempfile.TemporaryDirectory() as td:

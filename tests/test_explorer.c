@@ -132,6 +132,13 @@ static void test_dirty_rect_hud_zero_idle_work(void) {
     assert(fc_hud_render(&hud, &st, osd, 3100));
     assert(hud.pixels_written_last_frame == 576u);
     assert(osd[10 * FC_SCREEN_W + 10] == 1u);
+
+    /* Unsigned wrap-around timer check across UINT32_MAX */
+    fc_hud_trigger_peek(&hud, 0xFFFFFE00u);
+    assert(fc_hud_render(&hud, &st, osd, 0xFFFFFE00u));
+    assert(!fc_hud_render(&hud, &st, osd, 0x00000400u)); /* 1536ms elapsed < 2000ms */
+    assert(fc_hud_render(&hud, &st, osd, 0x00000600u));  /* 2048ms elapsed >= 2000ms */
+    assert(!hud.peek_visible);
 }
 
 static void test_flash_fallback_pack_budget(void) {

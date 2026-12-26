@@ -90,11 +90,30 @@ static void test_alchemy_and_paint_by_world(void) {
     assert(poster[0] == 10 && poster[1] == 0 && poster[2] == 30 && poster[3] == 0);
 }
 
+static void test_nv21_zero_copy_roi_and_padded_stride(void) {
+    /* 64x64 NV21 frame with padded y_stride=80, vu_stride=80 filled with BT.601 Red */
+    static uint8_t y_plane[64 * 80];
+    static uint8_t vu_plane[32 * 80];
+    memset(y_plane, 76, sizeof(y_plane));
+    for (uint32_t row = 0; row < 32; ++row) {
+        for (uint32_t x = 0; x < 64; x += 2) {
+            vu_plane[row * 80 + x]     = 255; /* V */
+            vu_plane[row * 80 + x + 1] = 85;  /* U */
+        }
+    }
+    fc_roi_scan_t scan;
+    fc_scan_nv21_roi_64(y_plane, vu_plane, 64, 64, 80, 80, FC_LIGHT_DAYLIGHT, &scan);
+    assert(scan.dominant == FC_COL_RED);
+    assert(scan.votes[FC_COL_RED] == 64);
+    assert(!scan.too_dark);
+}
+
 int main(void) {
     test_bt601_tier1_colors_and_grey_rejection();
     test_no_muddy_average_red_plus_green();
     test_leaky_integrator_and_shadow_warning();
     test_alchemy_and_paint_by_world();
-    printf("All native C YUV Color-Sensing Engine tests passed (512B dual LUT).\n");
+    test_nv21_zero_copy_roi_and_padded_stride();
+    printf("All native C YUV Color-Sensing Engine tests passed (512B dual LUT + zero-copy NV21).\n");
     return 0;
 }

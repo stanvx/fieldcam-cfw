@@ -1,0 +1,23 @@
+name: FieldCam CFW CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify no copyrighted firmware dumps committed
+        run: |
+          if find . -path ./.git -prune -o -name '*.bin' -print | grep -q .; then
+            echo "ERROR: .bin firmware files must never be committed!"
+            exit 1
+          fi
+      - name: Build and run strict C99 (-pedantic-errors) + Python test suite
+        run: make check
