@@ -12,7 +12,7 @@ static void test_state_checksum_and_corruption(void) {
     fc_state_init_default(&st);
     assert(sizeof(st) == 512);
     assert(fc_state_validate(&st));
-    assert(st.camera_mode == FC_MODE_EXPLORER);
+    assert(st.camera_mode == FC_MODE_POINT_AND_SHOOT);
     assert(st.photo_res == FC_RES_NATIVE_VGA);
 
     /* Corrupt a single byte and confirm checksum rejects it */
@@ -45,6 +45,12 @@ static void test_owner_name_and_config_txt(void) {
     assert(st.camera_mode == FC_MODE_FILM_ROLL);
     assert(st.game_policy == FC_GAMES_HIDDEN_HOLD);
     assert(st.photo_res == FC_RES_CLEAN_2X);
+    fc_settings_cycle_photo_res(&st);
+    assert(st.photo_res == FC_RES_NATIVE_VGA);
+    fc_state_apply_config_txt(&st, "PHOTO_RES=CLEAN_2X\nPHOTO_RES=5MP\n");
+    assert(st.photo_res == FC_RES_NATIVE_VGA);
+    fc_state_apply_config_txt(&st, "PHOTO_RES=CLEAN_2X\nPHOTO_RES=4MP\n");
+    assert(st.photo_res == FC_RES_NATIVE_VGA);
     assert(st.sound_profile == FC_SOUND_SILENT);
     assert(st.creative_look == FC_LOOK_SUNNY_FILM);
     assert(st.photo_frame == FC_FRAME_BOTANICAL);
@@ -64,6 +70,10 @@ static void test_field_dex_collection_and_gatekeeper(void) {
     assert(!fc_gatekeeper_can_open_games(&st, false));
     assert(fc_gatekeeper_can_open_games(&st, true));
 
+    fieldcam_state_t plain = st;
+    assert(fc_state_record_capture(&plain, 0) == FC_CAPTURE_PLAIN);
+    assert(fc_state_dex_caught_count(&plain) == 0);
+    st.camera_mode = FC_MODE_EXPLORER;
     /* Discovering a Field Dex entry for the first time vs upgrading its photo */
     assert(fc_state_record_capture(&st, 0) == FC_CAPTURE_NEW_DISCOVERY);
     assert(fc_state_is_dex_caught(&st, 0));
@@ -108,7 +118,9 @@ static void test_dirty_rect_hud_zero_idle_work(void) {
     fc_hud_t hud;
     fc_hud_init(&hud);
 
-    /* First frame paints top bar + brackets */
+    assert(!fc_hud_render(&hud, &st, osd, 0));
+    st.camera_mode = FC_MODE_EXPLORER;
+    /* First hunt frame paints top bar + brackets */
     assert(fc_hud_render(&hud, &st, osd, 100));
     assert(hud.pixels_written_last_frame > 0);
 

@@ -35,7 +35,14 @@ studio: quests
 color-lut:
 	$(PYTHON) tools/color/generate_lut.py --out firmware/color_engine/uv_lut.h
 
-build: studio color-lut
+.PHONY: xyx-tests
+xyx-tests: quests color-lut
+	$(CC) $(CFLAGS) -Ifirmware/explorer -Ifirmware/capture -Ifirmware/color_engine \
+		firmware/explorer/explorer_state.c firmware/explorer/gatekeeper.c \
+		firmware/explorer/ux_features.c firmware/capture/sharpness_gate.c \
+		firmware/color_engine/color_engine.c tests/test_xyx.c -o build/test_xyx
+
+build: studio color-lut xyx-tests
 	$(CC) $(CFLAGS) -Ifirmware/explorer \
 		firmware/explorer/explorer_state.c \
 		firmware/explorer/hud_renderer.c \

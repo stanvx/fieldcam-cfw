@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 import struct
 import sys
 import tempfile
@@ -16,9 +17,30 @@ sys.path.insert(0, str(REPO_ROOT / "tools" / "fw"))
 import analyze  # noqa: E402
 import patch_manifest  # noqa: E402
 import probe  # noqa: E402
+import check_trial  # noqa: E402
 
 
 class TestDeviceProbe(unittest.TestCase):
+    def test_trial_excludes_updaters_and_stale_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "EXPLORER").mkdir()
+            files = ("EXPLORER.BIN", "EXPLORER/QUESTS.BIN")
+            for name in files:
+                (root / name).write_bytes(b"bundle")
+            digest = hashlib.sha256(b"bundle").hexdigest()
+            manifest = root / "demo.sha256"
+            manifest.write_text("".join(f"{digest}  {name}\n" for name in files))
+            self.assertEqual(check_trial.verify_card(root, manifest), 2)
+            updater = root / "DeStBiN.BIN"
+            updater.touch()
+            with self.assertRaisesRegex(ValueError, "Updater present"):
+                check_trial.verify_card(root, manifest)
+            updater.unlink()
+            (root / "EXPLORER.BIN").write_bytes(b"old")
+            with self.assertRaisesRegex(ValueError, "differs"):
+                check_trial.verify_card(root, manifest)
+
     def test_video_lst_parser(self) -> None:
         raw = (
             struct.pack(">I", 0x44) + struct.pack("<I", 0)

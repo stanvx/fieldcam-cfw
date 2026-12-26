@@ -211,7 +211,7 @@ def render_main_menu_aligned(menu_dir: Path) -> Image.Image:
         (158, 72, "video_camcorder.png", "VIDEO"),
         (258, 72, "album.png",           "ALBUM"),
         (58, 178, "settings.png",        "SETTINGS"),
-        (158,178, "arcade.png",          "PLAY"),
+        (158,178, "quest.png",           "FIELD DEX"),
         (258,178, "music.png",           "MUSIC"),
     ]
     font_lbl = load_font(11)
@@ -353,7 +353,7 @@ def main(argv: list[str] | None = None) -> int:
                 "beep_45":     "tick_wood.wav",
                 "beep_46":     "discovery_marimba.wav",
                 "beep_47":     "film_wind.wav",
-                "beep_48":     "discovery_marimba.wav",
+                "beep_48":     "shutter_soft.wav",
             }
             src_wav = require_file(args.sounds_dir / wav_map[name]).read_bytes()
             stock_rate = struct.unpack_from("<I", stock, off + 24)[0]

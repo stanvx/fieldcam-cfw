@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Export camera Favourite (♥) photos with standard XMP Rating=5 metadata.
 
-Reads /EXPLORER/FAVORITES.TXT (one relative photo path/name per line) from the
+Reads /EXPLORER/FAVS.TXT or legacy FAVORITES.TXT (one relative photo path/name per line) from the
 SD card (100% read-only on SD!), copies matched JPEGs to --out-dir, and injects
-a standard Adobe XMP APP1 packet (`xmp:Rating="5"`, `xmp:Label="Favourite"`) so
-Apple Photos, Immich, Lightroom, Digikam, and Google Photos recognize them
-natively as Favourited / 5-star photos. Pure Python 3 stdlib.
+a standard Adobe XMP APP1 packet (`xmp:Rating="5"`, `xmp:Label="Favourite"`) for
+readers that support ratings. Video favourites are copied unchanged.
 """
 
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import shutil
 import struct
 
 XMP_HEADER = b"http://ns.adobe.com/xap/1.0/\x00"
@@ -49,7 +49,25 @@ def parse_favorites_txt(path: Path) -> list[str]:
 
 
 def sync_favorites(sd_root: Path, out_dir: Path) -> list[Path]:
-    favs = parse_favorites_txt(sd_root / "EXPLORER" / "FAVORITES.TXT")
+    sd_root = sd_root.resolve(strict=True)
+    out_dir = out_dir.resolve()
+    if out_dir == sd_root or sd_root in out_dir.parents:
+        raise ValueError("Choose an output folder outside the SD card")
+    folder = sd_root / "EXPLORER"
+    if folder.is_symlink():
+        raise ValueError("Linked EXPLORER folder")
+    for file in ("FAVS.TXT", "FAVS.BAK", "FAVORITES.TXT"):
+        path = folder / file
+        if path.is_symlink() or not path.is_file():
+            continue
+        if file != "FAVORITES.TXT":
+            data = path.read_bytes()
+            if not data.endswith(b"#\n") or len(data) % 19 != 2:
+                continue
+        favs = parse_favorites_txt(path)
+        break
+    else:
+        return []
     out_dir.mkdir(parents=True, exist_ok=True)
     exported: list[Path] = []
 
@@ -60,11 +78,15 @@ def sync_favorites(sd_root: Path, out_dir: Path) -> list[Path]:
             sd_root / "QUESTS" / rel,
         ]
         src = next((p for p in candidates if p.is_file() and not p.is_symlink()), None)
-        if src is None:
+        if src is None or sd_root not in src.resolve().parents or src.suffix.lower() not in (".jpg", ".jpeg", ".avi"):
             continue
-        tagged = inject_xmp_favourite(src.read_bytes())
         dst = out_dir / src.name
-        dst.write_bytes(tagged)
+        if dst.is_symlink() or (dst.exists() and dst.stat().st_nlink > 1):
+            raise ValueError("Refusing linked export destination")
+        if src.suffix.lower() == ".avi":
+            shutil.copyfile(src, dst)
+        else:
+            dst.write_bytes(inject_xmp_favourite(src.read_bytes()))
         exported.append(dst)
     return exported
 
@@ -75,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", type=Path, required=True, help="Host export directory")
     args = parser.parse_args(argv)
     exported = sync_favorites(args.sd, args.out_dir)
-    print(f"Exported {len(exported)} XMP-rated Favourite photo(s) -> {args.out_dir}")
+    print(f"Exported {len(exported)} favourite media file(s) -> {args.out_dir}")
     return 0
 
 

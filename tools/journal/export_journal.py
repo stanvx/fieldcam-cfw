@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 
-def read_state(sd):
+def read_state(sd, labels=None):
     folder = sd / "EXPLORER"
     path = folder / "STATE.BIN"
     if folder.is_symlink() or path.is_symlink() or not path.is_file():
@@ -28,10 +28,25 @@ def read_state(sd):
     owner = data[8:20].split(b"\0")[0].decode("ascii", "replace").strip()
     total = struct.unpack_from("<H", data, 36)[0]
     caught = sum(bin(byte).count("1") for byte in data[40:72])
+    packs = folder / "QUESTS.BIN"
+    if labels is not None and packs.is_file() and not packs.is_symlink():
+        with packs.open("rb") as source:
+            clues = source.read(745)
+        if (clues[:6] == b"WQST\x01\x00" and len(clues) >= 8
+                and len(clues) == 8 + int.from_bytes(clues[6:8], "little") * 92):
+            for pack in range(clues[6]):
+                for slot in range(5):
+                    sid, word = struct.unpack_from("<H4x10s", clues, 20 + 92*pack + 16*slot)
+                    if not 1 <= sid <= 87 or not data[40+sid//8] & (1 << (sid % 8)):
+                        continue
+                    digits = data[72+(sid-1)*5:72+sid*5]
+                    if digits.isdigit():
+                        name = "PHO" + digits.decode()
+                        labels[name] = f"#{slot+1:02} " + word.split(b"\0")[0].decode("ascii", "replace")
     return owner, total, caught
 
 
-def photos(sd):
+def photos(sd, labels=None):
     stock = sd / "PHOTO"
     quests = sd / "QUESTS"
     folders = [stock]
@@ -50,7 +65,7 @@ def photos(sd):
             if (path.name.startswith(".") or path.suffix.lower() not in (".jpg", ".jpeg")
                     or path.is_symlink() or not path.is_file()):
                 continue
-            label = path.stem
+            label = (labels or {}).get(path.stem.upper(), path.stem)
             if day:
                 label = re.sub(r"^(\d+)_", r"#\1 ", label).replace("_", " ")
             yield day or date.fromtimestamp(path.stat().st_mtime), path, escape(label)
@@ -121,7 +136,7 @@ def render(out, title, state, entries):
         out.write("</main><section><small>Cut along the dashed lines</small>"
                   "<h2>Fridge stickers</h2></section><aside>")
         for day, path, label in entries:
-            badge = "Explorer" if path.parent.name == "PHOTO" else "Field Dex"
+            badge = "Field Dex" if path.parent.name != "PHOTO" or label.startswith("#") else "Explorer"
             out.write(f"<article><small>★ {badge} ★</small><strong>{label}</strong>"
                       f"<time>{day}</time></article>\n")
         out.write("</aside>")
@@ -137,8 +152,9 @@ def export(sd, output, title):
     if (output.is_symlink() or (output.exists() and output.stat().st_nlink > 1)
             or any(sd.samefile(p) for p in (parent, *parent.parents))):
         raise ValueError("Choose an output file outside the SD card, without links")
-    entries = sorted(photos(sd))
-    state = read_state(sd)
+    labels = {}
+    state = read_state(sd, labels)
+    entries = sorted(photos(sd, labels))
     with tempfile.TemporaryDirectory(dir=parent) as staging:
         draft = Path(staging) / "journal.html"
         with draft.open("w", encoding="utf-8") as out:

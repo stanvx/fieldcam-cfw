@@ -1,10 +1,10 @@
 /*
- * FieldCam CFW — Boot-Safe XYX-4M SD-Card Host (Tier 2)
+ * FieldCam CFW — XYX-4M SD-Card Host (Tier 2)
  *
  * Linked at 0x02015c28 inside isolated Game 0 slot [0x02015c28, 0x020165b8) (2448 bytes).
- * Zero external callers except Game slot 0. Never touches boot header or DestBin.bin updater.
+ * Game slot 0 hosts the app. The menu OK callback dispatches to it.
  *
- * Loads EXPLORER.BIN from SD card root into aligned RAM, invalidates D-cache, resets I-cache,
+ * Loads EXPLORER.BIN from SD card root into aligned RAM, writes back D-cache, resets I-cache,
  * and invokes entry(&svc). If EXPLORER.BIN is absent or invalid, returns cleanly to menu.
  */
 #include "xyx_svc.h"
@@ -13,7 +13,7 @@ extern uint8_t *fw_game_get_fb(uint32_t copy_bg);
 extern void     fw_game_present(void);
 extern void     fw_game_pause_cam(void);
 extern void     fw_game_disp_en(uint32_t enable);
-extern void     fw_game_set_tick(uint32_t ms);
+extern void     fw_clear_screen(uint32_t ms);
 extern uint32_t fw_msg_recv(void *queue, uint8_t *err_out);
 extern uint32_t fw_now_ms(void);
 extern void     fw_sleep_ms(uint32_t ms);
@@ -58,7 +58,7 @@ static const fc_xyx_svc_t g_svc = {
     fw_game_present,
     fw_game_pause_cam,
     fw_game_disp_en,
-    fw_game_set_tick,
+    fw_clear_screen,
     fw_msg_recv,
     get_sys_msg_queue,
     fw_now_ms,
@@ -102,7 +102,7 @@ void __attribute__((section(".text.entry"))) fc_host_entry(void)
     }
 
     size = fw_f_size(fd);
-    if (size < 32u || size > 0x0C0000u) { /* 32 B .. 768 KiB sanity cap */
+    if (size < 56u || (size & 3u) || size > 0x0C0000u) { /* 32 B .. 768 KiB sanity cap */
         fw_f_close(fd);
         return;
     }
@@ -121,11 +121,34 @@ void __attribute__((section(".text.entry"))) fc_host_entry(void)
         return;
     }
 
-    /* Ensure DMA-loaded bytes are visible to both CPU D-cache and I-cache */
-    fw_dcache_inval(buf, size);
+    /* Preserve the CPU-copied FAT tail before resetting the instruction cache */
+    fw_dcache_wb(buf, size);
+    const uint32_t *words = (const uint32_t *)buf;
+    uint32_t hash = 2166136261u;
+    for (uint32_t i = 0; i < size - 4u; i++) hash = (hash ^ buf[i]) * 16777619u;
+    if (hash != words[size / 4u - 1u] || words[1] != 0x4f4c4552u ||
+        words[2] < 52u || words[2] > size - 4u || words[2] != words[5] ||
+        words[3] > size / 8u || words[2] + words[3] * 8u != size - 4u ||
+        words[4] || words[6] > words[2] || words[7] > words[2] - words[6]) {
+        fw_free(buf);
+        return;
+    }
     fw_icache_reset();
 
     ((fc_explorer_entry_t)(void *)buf)(&g_svc);
 
     fw_free(buf);
+}
+
+// Only the menu OK event is redirected. Keep the factory camera available without SD.
+extern int fw_menu_ok(void *ui, unsigned phase, const unsigned *event);
+extern void fw_launch_explorer(void);
+
+int __attribute__((section(".text.menu"))) fc_menu_ok(void *ui, unsigned phase, const unsigned *event)
+{
+    const volatile uint8_t *sys = (const volatile uint8_t *)0x02075e38u;
+    if (phase != 1u || !event || *event || sys[96] > 5u) return 0;
+    if (sys[5] != 4u) return sys[96] == 0u ? fw_menu_ok(ui, phase, event) : 0;
+    fw_launch_explorer();
+    return 0;
 }

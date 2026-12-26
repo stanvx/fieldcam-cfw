@@ -1,8 +1,6 @@
 # FieldCam CFW
 
-An open, modular custom firmware platform, studio artwork & Oklab asset pipeline, printable Field Journal exporter, and interactive 320×240 simulator for **AX329x / HX3302B** kids' cameras (`XYX-4M / 0310+0310 / 3030-8`, HiMont KC02, X9S, and compatible 4 MiB SPI NOR `OR1K-LE` boards).
-
-Built around **tactile craft, zero gimmicks, and safety-gated engineering**: calm acoustic feedback, unmistakable studio enamel iconography, a Pokémon Snap–style **Field Dex** collection model, a 64-pixel YUV **Color Lab**, and strict binary safety fences.
+**The XYX-4M build is awaiting hardware validation.** [Trial guide and controls](docs/XYX-TRIAL.md) covers the SD-only app, early host compatibility and outstanding device checks. Keep the full updater off the card. The boot menu still opens first. Shoot starts in normal camera mode. Choose Field Dex for hunts.
 
 <p align="center">
   <img src="docs/design/mocks/01_main_menu.png" width="320" alt="FieldCam 6-Mode Enamel Main Menu" />
@@ -13,9 +11,9 @@ Built around **tactile craft, zero gimmicks, and safety-gated engineering**: cal
   <img src="docs/design/mocks/09_color_lab_monster.png" width="320" alt="Color Lab Hungry Monster YUV Reticle" />
 </p>
 
-## Status & Clear Tier Separation
+## Status
 
-FieldCam CFW separates **what runs on physical hardware today** from **verified host C99 engines & Tier 2 native bringing-up**:
+The images above are design mockups. Run the tests to generate a screen sheet from the app renderer.
 
 | Layer | Status | What It Does |
 | --- | --- | --- |
@@ -23,8 +21,8 @@ FieldCam CFW separates **what runs on physical hardware today** from **verified 
 | **Tier 1: Complete Studio Theme (`DestBin.bin`)** | **Flashed & verified on `XYX-4M`** | Asset-only resource swap (0 code/header/table bytes changed in the image): studio Boot Splash, 6-icon pixel-aligned Enamel Main Menu, glowing NV21 gold focus ring, USB Connected, Low Battery, Settings, Music, Play/Tetris backdrops, 5 transparent-center 640×480 Photo Frames, and warm 16 kHz acoustic shutter WAV. *(Requires Pillow; see brick & privacy notice below.)* |
 | **Field Journal Exporter** (`tools/journal/`) | **Working today on stock & CFW SD cards** | 100% read-only offline Python stdlib exporter generating a print-ready A4/Letter scrapbook & fridge sticker sheet from `/PHOTO/` or `/QUESTS/` + `STATE.BIN` |
 | **Interactive 320×240 Studio** (`build/studio.html`) | **Working today in any browser** | Test-drive the 6-mode menu, Field Dex, 6 Photo Styles, 5 transparent 30× Frames, missing-SD-card omission, Parent Settings, and live `/EXPLORER/CONFIG.TXT` generation |
-| **Native C99 Engines** (`firmware/`) | **Host-verified (`-std=c99 -pedantic-errors`)** | Allocation-free C99 modules for 512-byte `FCW3` `STATE.BIN` (256-entry Field Dex, customizable owner name, `NATIVE_VGA`/`CLEAN_2X`/`5MP`, 6 Styles, 6 Frames), 44× dirty-rect HUD, 64-pixel zero-copy NV21 YUV Color-Sensing Engine (512 B dual Daylight/Indoor BT.601 LUTs), 3s Parent Gatekeeper, Zero-Delete Album, 3-2-1 Selfie Timer, 10s Music Dimmer, 3-min Sleep, and Stop-Motion |
-| **Tier 2: Native OR1K-LE Execution** | **Mapped (`RAM = file + 0x01FFDE00`), next** | Phase 2A: 3-second hold Games Gatekeeper + Zero-Delete Album; Phase 2B: SD-resident `EXPLORER.BIN` (`hxsdk`-compatible) so Field Dex & Color Lab run natively with zero brick risk |
+| **Native C99 application** | Host tests with a simulated board | Camera, video, Album, favourites, Music, settings, Field Dex and Colour Lab. JPEG size defaults to 640×480 with optional 2× enlargement. |
+| **XYX-4M v3 host and SD app** | Cross-built, device tests pending | Maps six menu actions to the SD app. Reuses stock camera, filesystem and media services. The device-specific bindings remain experimental. |
 
 ## Quick Start (`fieldcam` CLI)
 
@@ -33,7 +31,7 @@ FieldCam CFW separates **what runs on physical hardware today** from **verified 
 python3 tools/fieldcam.py probe
 
 # 2. Build assets, Oklab cards, quests, 320x240 simulator & run all C99 + Python tests
-make check
+make check PYTHON=.venv/bin/python
 
 # 3. Export a printable Field Journal scrapbook from a mounted SD card
 python3 tools/fieldcam.py journal --sd "/Volumes/NO NAME" --out build/journal.html
@@ -41,7 +39,7 @@ python3 tools/fieldcam.py journal --sd "/Volumes/NO NAME" --out build/journal.ht
 # 4. Analyze your own 4 MiB stock dump (locates SFAT, updater, and GC0310 I2C tables)
 python3 tools/fieldcam.py analyze firmware/dumps/xyx4m_stock_original.bin
 
-# 5. Build a safety-verified Tier 1 DestBin.bin (requires Pillow: pip install Pillow)
+# 5. Build a Tier 1 DestBin.bin (requires Pillow: pip install Pillow)
 python3 tools/fieldcam.py build-tier1 --all
 python3 tools/fieldcam.py build-tier1 --slot main_menu
 ```
@@ -50,7 +48,7 @@ python3 tools/fieldcam.py build-tier1 --slot main_menu
 
 ## Key 2026 Engineering Highlights
 
-- **Zero-Brick Safety Fences:** [patch_manifest.py](tools/fw/patch_manifest.py) parses the 60-entry resource table at `0x070a00`, blocks any write to the boot header (`0x000000..0x000200`), `DestBin.bin` updater (`0x016000..0x018500`), resource table, or internal photo store (`0x1E0000..0x400000`), and enforces strict errors even under `python -O`.
+- **Asset patch limits** [patch_manifest.py](tools/fw/patch_manifest.py) parses the 60-entry resource table at `0x070a00`, blocks any write to the boot header (`0x000000..0x000200`), `DestBin.bin` updater (`0x016000..0x018500`), resource table, or internal photo store (`0x1E0000..0x400000`), and enforces strict errors even under `python -O`.
 - **Perceptual Oklab Card Pipeline:** [card_pack.py](tools/assets/card_pack.py) quantizes `24×24` + `64×64` picture-book clues into exact 4,680-byte `FCRD` v1 SD cards with **32.7% lower mean colour error** than sRGB Floyd-Steinberg and zero diffusion grain. Missing SD cards cleanly omit the image slot.
 - **44× HUD Render Reduction:** [hud_renderer.c](firmware/explorer/hud_renderer.c) uses fine-grained dirty rects (`576 px` isolated badge updates vs `25,364 px`) and unsigned wrap-safe elapsed timers for 8 KiB-cache hardware.
 - **Microsecond 64-Pixel YUV Color Engine:** [color_engine.c](firmware/color_engine/color_engine.c) samples an `8×8` center ROI directly from borrowed NV21 preview memory using a 512-byte dual Daylight/Indoor BT.601 UV LUT (zero floats, zero muddy averaging) powering **Paint-by-World**, **Hungry Monster**, **Color Alchemy**, **Rainbow Rush**, and **Chameleon Run**.
@@ -64,6 +62,7 @@ fieldcam-cfw/
 ├── assets/                 # Studio enamel menu icons, 30x transparent frames, picture-book cards, acoustic WAVs
 ├── docs/                   # Hardware recon, 5-repo synthesis, UX spec, Color Lab, 2026 optimization audit
 ├── firmware/
+│   ├── xyx4m/              # Device application, board bindings, loader and cross-build
 │   ├── explorer/           # Strict C99 state, 44x dirty-rect HUD, gatekeeper, ergonomics & stop-motion
 │   ├── color_engine/       # Strict C99 64-pixel NV21 YUV color-sensing engine & dual BT.601 LUTs
 │   └── capture/            # Strict C99 VGA psychovisual DQT, Laplacian sharpness gate, 48B shake, CLUT & PCM synth

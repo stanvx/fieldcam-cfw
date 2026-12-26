@@ -86,6 +86,29 @@ def main() -> None:
         (out / "MONSTER.YCA").write_bytes(data)
         count += 1
 
+    from generate_sprites import PALETTE, SPRITE_SPECS, draw_icon
+    for sid, name, kind, color, _ in SPRITE_SPECS:
+        if (cards_dir / f"{sid:02}_{name}.png").exists() or kind == "COLOR":
+            continue
+        image = Image.new("RGB", (64, 64))
+        image.putdata([PALETTE[i] if i else (248, 246, 240)
+                       for i in draw_icon(name, kind, color, 64)])
+        (out / f"C{sid:03}.YCA").write_bytes(rgb_to_nv21(image, 64, 64))
+        count += 1
+
+    for src in sorted((cards_dir.parent / "frames").glob("*.png")):
+        image = Image.open(src).convert("RGBA").resize((160, 120), Image.Resampling.LANCZOS)
+        data = bytearray(rgb_to_nv21(image, 160, 120)[8:])
+        alpha = image.getchannel("A").tobytes()
+        # Zero luma skips a pixel. Black decoration still has a nonzero code.
+        for i, opacity in enumerate(alpha):
+            data[i] = max(1, data[i]) if opacity >= 128 else 0
+        (out / f"F{int(src.name[:2])}.NVF").write_bytes(data)
+
+    for name in ("shoot", "video_camcorder", "album", "settings", "quest", "music"):
+        icon = Image.open(cards_dir.parent / "menu" / f"{name}.png")
+        (out / (name.split("_")[0].upper() + ".YCA")).write_bytes(
+            rgb_to_nv21(icon, 64, 64, (30, 38, 54)))
     print(f"Packed {count} true-color NV21 .YCA cards into {out}")
 
 

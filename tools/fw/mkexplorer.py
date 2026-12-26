@@ -77,6 +77,10 @@ def pack_elf(elf_path: str, out_path: str) -> None:
     struct.pack_into("<6I", img, 8, len(img), len(rel), 0, len(img), bss_s, bss_e - bss_s)
 
     out_bytes = bytes(img) + table
+    checksum = 2166136261
+    for byte in out_bytes:
+        checksum = ((checksum ^ byte) * 16777619) & 0xffffffff
+    out_bytes += struct.pack("<I", checksum)
     with open(out_path, "wb") as f:
         f.write(out_bytes)
 

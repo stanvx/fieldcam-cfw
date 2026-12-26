@@ -165,27 +165,30 @@ HTML_TEMPLATE = """<!doctype html>
     <input id="ownerInput" maxlength="12" placeholder="e.g. ALEX" />
     <label>Camera Mode</label>
     <select id="modeSelect">
-      <option value="EXPLORER">EXPLORER (Instant Viewfinder + Field Dex)</option>
       <option value="POINT_AND_SHOOT">POINT &amp; SHOOT (Pure Clean Viewfinder)</option>
       <option value="FILM_ROLL">FILM ROLL (24-Shot Screen-Free Roll)</option>
-      <option value="STOCK_MENU">MENU (4-Icon Illustrated Menu)</option>
     </select>
     <label>Games Policy (Parent-Controlled)</label>
     <select id="gamesSelect">
       <option value="HIDDEN_HOLD">HIDDEN_HOLD (3s Parent Hold)</option>
       <option value="LOCKED_OFF">LOCKED_OFF (Disabled)</option>
-      <option value="OPEN">OPEN (Visible on Menu)</option>
+      <option value="OPEN">OPEN (Settings shortcut)</option>
     </select>
-    <label>Photo Style (Filter)</label>
+    <label>Photo size</label>
+    <select id="sizeSelect">
+      <option value="NATIVE_VGA">Native 640×480</option>
+      <option value="CLEAN_2X">2× enlarged 1280×960</option>
+    </select>
+    <label>Preview style</label>
     <select id="styleSelect">
-      <option value="NATURAL">NATURAL (Native VGA)</option>
+      <option value="NATURAL">NATURAL</option>
       <option value="SUNNY_FILM">SUNNY FILM (Warm Kodak)</option>
       <option value="COMIC_POP">COMIC POP (Storybook)</option>
       <option value="GAME_BOY">GAME BOY (Retro Olive)</option>
       <option value="NOIR_BW">NOIR B&amp;W (High Contrast)</option>
       <option value="CYANOTYPE">CYANOTYPE (Explorer Blue)</option>
     </select>
-    <label>Photo Frame (/EXPLORER/FRAMES/)</label>
+    <label>Preview frame</label>
     <select id="frameSelect">
       <option value="NONE">NONE (Clean Borderless)</option>
       <option value="POLAROID">POLAROID (Warm Cream)</option>
@@ -230,7 +233,9 @@ const state = {
   screen: 'BOOT', // BOOT | VIEWFINDER | MENU | DEX | PARENT
   bootUntil: performance.now() + 1100,
   owner: '',
-  mode: 'EXPLORER',
+  mode: 'POINT_AND_SHOOT',
+  size: 'NATIVE_VGA',
+  hunting: false,
   games: 'HIDDEN_HOLD',
   style: 'NATURAL',
   frame: 'NONE',
@@ -287,7 +292,7 @@ function updateConfigPreview() {
     state.owner ? `OWNER=${state.owner}` : '# OWNER= (default FIELD CAM)',
     `MODE=${state.mode}`,
     `GAMES=${state.games}`,
-    'PHOTO_RES=NATIVE_VGA',
+    `PHOTO_RES=${state.size}`,
     'SOUND=SOFT',
     `STYLE=${state.style}`,
     `FRAME=${state.frame}`,
@@ -372,7 +377,7 @@ function drawMenuTile(x, y, w, h, key, label, selected) {
 
 function render(now) {
   if (state.screen === 'BOOT' && now >= state.bootUntil) {
-    state.screen = state.mode === 'STOCK_MENU' ? 'MENU' : 'VIEWFINDER';
+    state.hunting = false; state.screen = 'MENU';
   }
   ctx.clearRect(0, 0, 320, 240);
 
@@ -390,11 +395,11 @@ function render(now) {
     const target = pack.items[state.targetIdx];
     const cardImg = getCardImage(target);
 
-    if (state.mode === 'FILM_ROLL') {
+    if (!state.hunting && state.mode === 'FILM_ROLL') {
       ctx.fillStyle = 'rgba(18,22,31,0.88)'; ctx.fillRect(0, 0, 320, 28);
       ctx.fillStyle = '#f5c542'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left';
       ctx.fillText(`FILM ROLL  ${String(state.filmCount).padStart(2,'0')} / ${state.filmLimit}`, 12, 18);
-    } else if (state.mode === 'EXPLORER' && state.hudEnabled) {
+    } else if (state.hunting && state.hudEnabled) {
       // Corner rangefinder brackets (~85% unobstructed live scene)
       ctx.fillStyle = 'rgba(255,255,255,0.88)';
       [[12,38,14,2],[12,38,2,14],[294,38,14,2],[306,38,2,14],
@@ -513,10 +518,10 @@ function render(now) {
     const tiles = [
       { key: 'shoot', label: 'SHOOT' },
       { key: 'video', label: 'VIDEO' },
-      { key: 'quest', label: 'FIELD DEX' },
       { key: 'album', label: 'ALBUM' },
-      { key: 'music', label: 'MUSIC' },
       { key: 'settings', label: 'SETTINGS' },
+      { key: 'quest', label: 'FIELD DEX' },
+      { key: 'music', label: 'MUSIC' },
     ];
     const cols = 3;
     const tw = 92;
@@ -527,6 +532,9 @@ function render(now) {
       const col = i % cols, row = Math.floor(i / cols);
       drawMenuTile(startX + col * (tw + gap), 40 + row * (th + 10), tw, th, t.key, t.label, i === state.menuSel);
     });
+  } else if (['MUSIC','VIDEO','ALBUM'].includes(state.screen)) {
+    ctx.fillStyle = '#141a26'; ctx.fillRect(0,0,320,240);
+    drawMenuTile(114,70,92,84,state.screen.toLowerCase(),state.screen,true);
   } else if (state.screen === 'PARENT') {
     ctx.fillStyle = '#171b28'; ctx.fillRect(0, 0, 320, 240);
     ctx.fillStyle = '#252c40'; ctx.fillRect(0, 0, 320, 30);
@@ -536,7 +544,7 @@ function render(now) {
       ['OWNER NAME', state.owner || 'FIELD CAM (DEFAULT)'],
       ['CAMERA MODE', state.mode],
       ['GAMES POLICY', state.games],
-      ['PHOTO SIZE', 'NATIVE 640×480'],
+      ['PHOTO SIZE', state.size === 'CLEAN_2X' ? '2× 1280×960' : 'NATIVE 640×480'],
       ['SOUND', 'SOFT SHUTTER'],
     ];
     rows.forEach(([k, v], i) => {
@@ -574,18 +582,23 @@ function captureThumbnail() {
 }
 
 document.getElementById('btnShutter').onclick = () => {
+  if (state.screen === 'MENU') {
+    state.hunting = state.menuSel === 4;
+    state.screen = ['VIEWFINDER', 'VIDEO', 'ALBUM', 'PARENT', 'DEX', 'MUSIC'][state.menuSel];
+    return;
+  }
   if (state.screen !== 'VIEWFINDER') { state.screen = 'VIEWFINDER'; return; }
   beep(520, 0.06);
-  if (state.mode === 'FILM_ROLL') {
+  if (!state.hunting && state.mode === 'FILM_ROLL') {
     if (state.filmCount < state.filmLimit) state.filmCount++;
     return;
   }
-  if (state.mode === 'EXPLORER') {
+  if (state.hunting) {
     const pack = DATA.quests[state.packIdx];
     const target = pack.items[state.targetIdx];
     const wasCaught = Boolean(state.caught[target.dexId]);
     state.caught[target.dexId] = { thumb: captureThumbnail() };
-    state.toastText = wasCaught ? `UPGRADED #${String(target.dexId).padStart(2,'0')} ${target.label}!` : `NEW ENTRY #${String(target.dexId).padStart(2,'0')} ${target.label}!`;
+    state.toastText = wasCaught ? 'UPDATED' : 'NEW FIND';
     state.toastUntil = performance.now() + 1500;
     if (!wasCaught) beep(784, 0.14);
   }
@@ -601,7 +614,7 @@ document.getElementById('btnDown').onclick = () => {
 };
 document.getElementById('btnLeft').onclick = () => { state.hudEnabled = !state.hudEnabled; };
 document.getElementById('btnMenu').onclick = () => { state.screen = state.screen === 'MENU' ? 'VIEWFINDER' : 'MENU'; };
-document.getElementById('btnDex').onclick = () => { state.screen = state.screen === 'DEX' ? 'VIEWFINDER' : 'DEX'; };
+document.getElementById('btnDex').onclick = () => { state.hunting = true; state.screen = state.screen === 'DEX' ? 'VIEWFINDER' : 'DEX'; };
 
 const btnParent = document.getElementById('btnParent');
 btnParent.onmousedown = () => { state.holdStart = performance.now(); };
@@ -614,6 +627,7 @@ document.getElementById('ownerInput').oninput = (e) => {
 };
 document.getElementById('modeSelect').onchange = (e) => { state.mode = e.target.value; updateConfigPreview(); };
 document.getElementById('gamesSelect').onchange = (e) => { state.games = e.target.value; updateConfigPreview(); };
+document.getElementById('sizeSelect').onchange = (e) => { state.size = e.target.value; updateConfigPreview(); };
 document.getElementById('styleSelect').onchange = (e) => { state.style = e.target.value; updateConfigPreview(); };
 document.getElementById('frameSelect').onchange = (e) => { state.frame = e.target.value; updateConfigPreview(); };
 packSel.onchange = (e) => { state.packIdx = Number(e.target.value); state.targetIdx = 0; };

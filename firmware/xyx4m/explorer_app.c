@@ -1,17 +1,8 @@
-/*
- * FieldCam CFW — Native XYX-4M Full Live Explorer Application (EXPLORER.BIN)
- *
- * Runs directly on the camera's OR1K-LE CPU in true-color 320x240 NV21 (YUV420).
- *   Tab 0: LIVE SHOOT     — Real live GC0310 viewfinder + redesigned HUD + 5 live Styles
- *                           + Field Dex clue peek + lens flip + REAL JPEG photo capture to SD!
- *   Tab 1: LIVE COLOR LAB — Real live 64-pixel BT.601 UV LUT color-sensing engine +
- *                           outer charge reticle + inner "What I See" dot + Hungry Monster + photo capture!
- *   Tab 2: FIELD DEX      — 16-card illustrated discovery journal with real studio .YCA art
- *   Tab 3: PARENT         — 3-press parent gate -> Quality, Games Policy, Sound, Mode -> STATE.BIN
- *   Tab 4: ARCADE         — Parent-gated stock mini-game launcher (locked off by default)
- */
-#include "xyx_svc.h"
-#include "explorer_state.h"
+/* FieldCam on XYX-4M. All screens draw into the same NV21 display surfaces. */
+#include "board.h"
+#include "ux_features.h"
+#include "sharpness_gate.h"
+#include <string.h>
 #include "color_engine.h"
 
 /* ---------- YUV420 (NV21) True-Color Palette (BT.601) ---------- */
@@ -106,19 +97,6 @@ static void nv21_fill_rect(uint8_t *y_plane, uint8_t *uv_plane, int x, int y, in
     }
 }
 
-static void nv21_dim_rect(uint8_t *y_plane, int x, int y, int w, int h)
-{
-    int x0 = x < 0 ? 0 : x;
-    int y0 = y < 0 ? 0 : y;
-    int x1 = (x + w) > 320 ? 320 : (x + w);
-    int y1 = (y + h) > 240 ? 240 : (y + h);
-    int j, i;
-    for (j = y0; j < y1; j++) {
-        uint8_t *row = y_plane + j * 320;
-        for (i = x0; i < x1; i++) row[i] = (uint8_t)(row[i] >> 2);
-    }
-}
-
 static void nv21_draw_border(uint8_t *yp, uint8_t *uv, int x, int y, int w, int h, int t, yuv_t c)
 {
     nv21_fill_rect(yp, uv, x, y, w, t, c);
@@ -183,7 +161,7 @@ static void nv21_blit_yca(uint8_t *yp, uint8_t *uv, int dx, int dy, const uint8_
     h = (uint16_t)(yca[6] | ((uint16_t)yca[7] << 8));
     y_sz = (uint32_t)w * (uint32_t)h;
     uv_sz = y_sz >> 1;
-    if (8u + y_sz + uv_sz > yca_len) return;
+    if (!w || !h || w > 320 || h > 240 || ((w | h) & 1u) || 8u + y_sz + uv_sz != yca_len) return;
 
     src_y = yca + 8u;
     src_uv = src_y + y_sz;
@@ -228,7 +206,10 @@ static void apply_live_style(uint8_t *yp, uint8_t *uv, uint8_t style)
             int d = ((int)uv[i] - 128) * 3 / 2 + 128;
             uv[i] = (uint8_t)(d < 0 ? 0 : (d > 255 ? 255 : d));
         }
-    } else if (style == 3u) { /* NOIR B&W */
+    } else if (style == FC_LOOK_GAME_BOY) {
+        for (i = 0; i < XYX_FB_Y_SIZE; i++) yp[i] = 32 + 64 * (yp[i] >> 6);
+        for (i = 0; i < XYX_FB_UV_SIZE; i += 2) { uv[i] = 111; uv[i+1] = 88; }
+    } else if (style == FC_LOOK_NOIR_BW) {
         for (i = 0u; i < XYX_FB_UV_SIZE; i++) uv[i] = 128u;
     } else { /* CYANOTYPE BLUEPRINT */
         for (i = 0u; i < XYX_FB_UV_SIZE; i += 2u) {
@@ -236,7 +217,7 @@ static void apply_live_style(uint8_t *yp, uint8_t *uv, uint8_t style)
             uv[i + 1] = 172u;
         }
     }
-    (void)yp;
+
 }
 
 /* ---------- Color Bucket -> Display YUV & Name ---------- */
@@ -270,647 +251,1277 @@ static const char *color_bucket_name(fc_color_t c)
     }
 }
 
-/* ---------- Field Dex Built-in Catalog (16 Featured Cards) ---------- */
-typedef struct {
-    uint8_t     id;
-    const char *name;
-    const char *yca_path;
-    yuv_t       swatch;
-    uint8_t     is_color;
-} dex_card_t;
 
-static const dex_card_t DEX_CARDS[16] = {
-    { 11u, "LEAF",   "CARDS/C011.YCA", { 154u,  96u,  76u }, 0u },
-    { 12u, "BUG",    "CARDS/C012.YCA", { 109u, 102u, 204u }, 0u },
-    { 13u, "FLOWER", "CARDS/C013.YCA", { 201u,  67u, 159u }, 0u },
-    { 14u, "BARK",   "CARDS/C014.YCA", { 102u, 112u, 146u }, 0u },
-    { 15u, "CLOUD",  "CARDS/C015.YCA", { 220u, 140u, 120u }, 0u },
-    { 19u, "TOY",    "CARDS/C019.YCA", { 121u, 189u,  83u }, 0u },
-    { 20u, "WHEEL",  "CARDS/C020.YCA", { 156u,  68u, 184u }, 0u },
-    { 21u, "BOOK",   "CARDS/C021.YCA", { 142u, 156u, 190u }, 0u },
-    { 23u, "SHINY",  "CARDS/C023.YCA", { 215u,  78u, 145u }, 0u },
-    { 24u, "SOFT",   "CARDS/C024.YCA", { 235u, 128u, 128u }, 0u },
-    {  1u, "RED",    0,                { 109u, 102u, 204u }, 1u },
-    {  2u, "YELLOW", 0,                { 201u,  67u, 159u }, 1u },
-    {  3u, "GREEN",  0,                { 154u,  96u,  76u }, 1u },
-    {  4u, "BLUE",   0,                { 121u, 189u,  83u }, 1u },
-    {  5u, "ORANGE", 0,                { 156u,  68u, 184u }, 1u },
-    {  6u, "PINK",   0,                { 142u, 156u, 190u }, 1u }
+enum { MAX_PACKS=8, TILE=6152, FAV_CAP=20000, TRACK_BYTES=129, GHOST=80*60 };
+typedef struct { uint16_t id; uint8_t r,g,b,pad; char word[10]; } clue_t;
+typedef struct { char name[12]; clue_t clue[5]; } pack_t;
+typedef struct { char magic[4]; uint16_t version, count; pack_t pack[MAX_PACKS]; } quests_t;
+typedef char pack_layout[sizeof(pack_t)==92 ? 1 : -1];
+
+static const char *const looks[] = {"NATURAL","SUNNY","COMIC","RETRO","NOIR","BLUEPRINT"};
+static const char *const frames[] = {"NONE","INSTANT","JOURNAL","GARDEN","SPACE","COMIC"};
+static const char *const lab_names[] = {"MONSTER","PAINT","ALCHEMY"};
+static const fc_color_t colors[] = {FC_COL_RED,FC_COL_YELLOW,FC_COL_GREEN,FC_COL_BLUE};
+static const fc_color_t recipes[][2] = {
+    {FC_COL_RED,FC_COL_YELLOW},{FC_COL_BLUE,FC_COL_YELLOW},
+    {FC_COL_RED,FC_COL_BRIGHT},{FC_COL_BLUE,FC_COL_RED}
 };
-
-/* ---------- SD File Helpers ---------- */
-static uint32_t sd_read_file(const fc_xyx_svc_t *svc, const char *path, uint8_t *buf, uint32_t max_len)
-{
-    int fd = svc->f_open(path, 1);
-    uint32_t sz;
-    int got;
-    if (fd < 0) return 0u;
-    sz = svc->f_size(fd);
-    if (sz == 0u || sz > max_len) {
-        svc->f_close(fd);
-        return 0u;
-    }
-    got = svc->f_read(fd, buf, sz);
-    svc->f_close(fd);
-    return (got > 0) ? (uint32_t)got : 0u;
-}
-
-static void sd_save_state(const fc_xyx_svc_t *svc, fieldcam_state_t *st)
-{
-    int fd;
-    fc_state_seal(st);
-    fd = svc->f_open("STATE.BIN", 0xB);
-    if (fd >= 0) {
-        svc->f_write(fd, st, (uint32_t)sizeof(fieldcam_state_t));
-        svc->f_close(fd);
-    }
-}
-
-static void sd_load_state(const fc_xyx_svc_t *svc, fieldcam_state_t *st)
-{
-    fieldcam_state_t tmp;
-    fc_state_init_default(st);
-    if (sd_read_file(svc, "STATE.BIN", (uint8_t *)&tmp, (uint32_t)sizeof(tmp)) == (uint32_t)sizeof(tmp)) {
-        if (fc_state_validate(&tmp)) {
-            svc->memcpy_fn(st, &tmp, (uint32_t)sizeof(tmp));
-        }
-    }
-}
-
-/* ---------- App Context ---------- */
-#define YCA_CARD_MAX 6200u
-#define YCA_MON_MAX  9700u
-
+static const char *const results[] = {"","ORANGE","GREEN","PINK","PURPLE"};
+static const char *const icons[] = {"SHOOT","VIDEO","ALBUM","SETTINGS","QUEST","MUSIC"};
+static const char *const labels[] = {"SHOOT","VIDEO","ALBUM","SETTINGS","FIELD DEX","MUSIC"};
 typedef struct {
-    int      card_idx;
-    uint32_t len;
-    uint8_t  data[YCA_CARD_MAX];
-} card_slot_t;
-
-typedef struct {
-    fieldcam_state_t state;
-    uint8_t          tab;           /* 0=SHOOT, 1=COLOR LAB, 2=DEX, 3=PARENT, 4=ARCADE */
-    uint8_t          cam_live;      /* 1 = sensor preview active */
-    uint8_t          dex_sel;       /* 0..15 */
-    uint8_t          dex_detail;    /* 0=grid, 1=detail */
-    uint8_t          live_style;    /* 0..4 */
-    uint8_t          toast_ticks;   /* >0 shows capture toast */
-    char             toast_msg[28];
+    fieldcam_state_t st;
+    xyx_status_t hw;
+    quests_t quests;
+    unsigned screen, focus, home, tool, row, arcade, pack, target;
+    bool hunt, overlay, drawing, quit, dirty, ready, recording, movie, owner_edit;
+    bool unlocked, wait_release, selfie, stop, pending, fav_error, dimmed, hold;
+    bool media_ok;
+    fc_sleep_timer_t sleep;
+    fc_music_dimmer_t dimmer;
+    uint32_t now, started, peek_at, toast_at, last_frame, last_poll;
+    const char *toast;
+    bool peek;
+    char owner[13], path[20];
+    int item, count, media_type, track, tracks, song_fd;
+    unsigned volume, cursor;
+    char *names;
+    fc_gatekeeper_t gate;
+    fc_selfie_timer_t timer;
+    fc_stopmotion_t motion;
+    fc_shake_detector_t shake;
+    fc_sharp_gate_t sharp;
     fc_color_meter_t meter;
-    fc_lighting_t    lighting;
-    uint8_t          lab_target_i;  /* 0..3 -> RED, YELLOW, GREEN, BLUE */
-    uint16_t         lab_streak;
-    uint8_t          parent_unlock; /* 0..2 locked, 3 unlocked */
-    uint8_t          parent_row;
-    uint8_t          arcade_sel;
-    uint8_t          dirty_state;
-    card_slot_t      slots[6];
-    uint32_t         mon_len;
-    uint8_t          mon_data[YCA_MON_MAX];
-} app_ctx_t;
+    fc_lighting_t lighting;
+    unsigned lab, stage, streak, recipe;
+    uint8_t poster[64*64*3/2], texture[64*64*3/2];
+    uint8_t card[5][TILE], icon[TILE], monster[9608], frame[28800];
+    uint8_t ghost[GHOST], candidate[GHOST];
+    bool frame_ready;
+    char fav[FAV_CAP+1];
+    uint8_t scratch[4096];
+} app_t;
+static app_t *a;
+static const fc_xyx_svc_t *io;
+static uint8_t *y, *uv;
 
-static const uint8_t *get_card_yca(const fc_xyx_svc_t *svc, app_ctx_t *app, int idx, uint32_t *out_len)
+static unsigned read_file(const char *path, void *buf, unsigned limit)
 {
-    int slot = idx % 6;
-    if (idx < 0 || idx >= 16 || !DEX_CARDS[idx].yca_path) {
-        *out_len = 0u;
-        return 0;
-    }
-    if (app->slots[slot].card_idx != idx) {
-        app->slots[slot].card_idx = idx;
-        app->slots[slot].len = sd_read_file(svc, DEX_CARDS[idx].yca_path, app->slots[slot].data, YCA_CARD_MAX);
-    }
-    *out_len = app->slots[slot].len;
-    return (app->slots[slot].len > 0u) ? app->slots[slot].data : 0;
+    int fd = io->f_open(path,1);
+    if (fd < 0) return 0;
+    unsigned n = io->f_size(fd);
+    if (!n || n > limit || io->f_read(fd,buf,n) != (int)n) n = 0;
+    io->f_close(fd);
+    return n;
 }
 
-static void set_toast(app_ctx_t *app, const char *msg)
+static bool write_verified(const char *path, const void *data, unsigned n)
 {
-    int i = 0;
-    while (msg[i] && i < 27) {
-        app->toast_msg[i] = msg[i];
-        i++;
+    int fd = io->f_open(path,11);
+    if (fd < 0) return false;
+    bool ok = io->f_write(fd,data,n) == (int)n;
+    io->f_close(fd);
+    if (!ok || (fd=io->f_open(path,1)) < 0) return false;
+    ok = io->f_size(fd) == n;
+    const uint8_t *p = data;
+    while (ok && n) {
+        unsigned k = n > sizeof a->scratch ? sizeof a->scratch : n;
+        ok = io->f_read(fd,a->scratch,k) == (int)k;
+        for (unsigned i=0; ok && i<k; i++) ok = a->scratch[i]==p[i];
+        n -= k;
+        p += k;
     }
-    app->toast_msg[i] = '\0';
-    app->toast_ticks = 22u;
+    io->f_close(fd);
+    return ok;
 }
 
-static void enter_live_cam(const fc_xyx_svc_t *svc, app_ctx_t *app)
+static void toast(const char *msg)
 {
-    if (!app->cam_live && svc->version >= 2u && svc->cam_sensor_init) {
-        svc->cam_sensor_init();
-        svc->cam_preview_en(1u);
-        svc->cam_isp_start();
-        svc->disp_en(0u);
-        *(volatile uint8_t *)0x02075e94u = 0u; /* sys_state + 92: live preview active */
-        app->cam_live = 1u;
-    }
+    a->toast = msg;
+    a->toast_at = io->now_ms ? io->now_ms() : a->now;
+    a->drawing = true;
 }
 
-static void leave_live_cam(const fc_xyx_svc_t *svc, app_ctx_t *app)
+static bool load_state(const char *path, fieldcam_state_t *st)
 {
-    if (app->cam_live) {
-        svc->pause_cam();
-        svc->disp_en(1u);
-        app->cam_live = 0u;
-    }
+    return read_file(path,st,sizeof *st) == sizeof *st && fc_state_validate(st);
 }
 
-static void snap_real_photo(const fc_xyx_svc_t *svc, app_ctx_t *app)
+static bool save(void)
 {
-    if (svc->version < 2u || !svc->take_photo_sd) return;
-    if (app->state.sound_profile != FC_SOUND_SILENT && svc->play_sound) {
-        svc->play_sound(48u);
-    }
-    if (*(volatile uint8_t *)0x02075e3du == 4u) { /* sys_state + 5 == 4: SD mounted */
-        svc->take_photo_sd();
-    } else if (svc->take_photo_spi) {
-        svc->take_photo_spi();
-    }
+    fieldcam_state_t prev;
+    fc_state_seal(&a->st);
+    if (a->hw.sd != 4) return false;
+    if (load_state("EXPLORER/STATE.BIN",&prev) &&
+        !write_verified("EXPLORER/STATE.BAK",&prev,sizeof prev)) return false;
+    if (!write_verified("EXPLORER/STATE.BIN",&a->st,sizeof a->st)) return false;
+    a->dirty = false;
+    return true;
 }
 
-/* ---------- Live Camera Overlays (Tab 0 & Tab 1) ---------- */
-static void render_live_frame(const fc_xyx_svc_t *svc, app_ctx_t *app)
+static void load(void)
 {
-    void *frame;
-    uint8_t *yp;
-    uint8_t *uv;
-    uint32_t ya, uva;
-
-    if (svc->version < 2u || !svc->cam_get_live_frame) return;
-    /* Exact Photo Encode DMA handshake on sys_state+92 (0x02075e94) */
-    if (*(volatile uint8_t *)0x02075e94u != 0u) return;
-    *(volatile uint8_t *)0x02075e94u = 1u;
-    frame = svc->cam_get_live_frame();
-    if (!frame) {
-        *(volatile uint8_t *)0x02075e94u = 0u;
-        return;
-    }
-
-    yp = *(uint8_t *const *)((const uint8_t *)frame + 4);
-    uv = *(uint8_t *const *)((const uint8_t *)frame + 8);
-    ya = (uint32_t)yp;
-    uva = (uint32_t)uv;
-    if (ya < 0x02000000u || ya > 0x02200000u || uva < 0x02000000u || uva > 0x02200000u) {
-        *(volatile uint8_t *)0x02075e94u = 2u;
-        svc->cam_display_frame(frame);
-        svc->cam_display_kick();
-        return;
-    }
-
-    if (app->tab == 0u) {
-        /* TAB 0: LIVE FIELDCAM SHOOT VIEWFINDER */
-        static const char *STYLES[5] = { "NATURAL", "SUNNY", "COMIC", "NOIR BW", "BLUEPRINT" };
-        const dex_card_t *c = &DEX_CARDS[app->dex_sel];
-        int got = fc_state_is_dex_caught(&app->state, c->id) ? 1 : 0;
-        uint32_t ylen = 0u;
-        const uint8_t *yca = get_card_yca(svc, app, app->dex_sel, &ylen);
-
-        apply_live_style(yp, uv, app->live_style);
-
-        /* Subtle corner framing brackets */
-        nv21_fill_rect(yp, uv, 12, 30, 16, 2, COL_CREAM);
-        nv21_fill_rect(yp, uv, 12, 30, 2, 16, COL_CREAM);
-        nv21_fill_rect(yp, uv, 292, 30, 16, 2, COL_CREAM);
-        nv21_fill_rect(yp, uv, 306, 30, 2, 16, COL_CREAM);
-        nv21_fill_rect(yp, uv, 292, 210, 16, 2, COL_CREAM);
-        nv21_fill_rect(yp, uv, 306, 196, 2, 16, COL_CREAM);
-
-        /* Translucent top HUD bar */
-        nv21_dim_rect(yp, 0, 0, 320, 24);
-        nv21_draw_text(yp, uv, 8, 8, "SHOOT", COL_GOLD, 1);
-        nv21_draw_text(yp, uv, 56, 8, STYLES[app->live_style], COL_TEXT, 1);
-        nv21_draw_text(yp, uv, 232, 8, "DEX:", COL_MUTED, 1);
-        nv21_draw_num(yp, uv, 260, 8, fc_state_dex_caught_count(&app->state), COL_GREEN, 1);
-        nv21_draw_text(yp, uv, 280, 8, "/16", COL_MUTED, 1);
-
-        /* Bottom-left Field Dex Clue Card Peek */
-        nv21_fill_rect(yp, uv, 8, 148, 72, 84, COL_SURFACE);
-        if (yca) {
-            nv21_blit_yca(yp, uv, 12, 152, yca, ylen);
-        } else {
-            nv21_fill_rect(yp, uv, 14, 154, 60, 56, c->swatch);
+    if (!load_state("EXPLORER/STATE.BIN",&a->st) &&
+        !load_state("EXPLORER/STATE.BAK",&a->st)) {
+        bool legacy=load_state("STATE.BIN",&a->st);
+        if (legacy) {
+            /* V1/V2 numbered yellow and blue in the opposite order, and used #6 for pink. */
+            uint8_t old=a->st.dex_caught_bits[0];
+            a->st.dex_caught_bits[0]=(old & ~0x54u) | ((old & 4u)<<2) | ((old & 16u)>>2);
+            if (old & 64u) a->st.dex_caught_bits[255/8] |= 1u<<(255%8);
+        } else fc_state_init_default(&a->st);
+        unsigned n = read_file("EXPLORER/CONFIG.TXT",a->scratch,sizeof a->scratch-1);
+        a->scratch[n]=0;
+        if (n && !legacy) fc_state_apply_config_txt(&a->st,(char *)a->scratch);
+        else if (n && !a->st.owner_name[0]) {
+            fieldcam_state_t cfg;
+            fc_state_init_default(&cfg);
+            fc_state_apply_config_txt(&cfg,(char *)a->scratch);
+            fc_state_set_owner_name(&a->st,cfg.owner_name);
         }
-        nv21_draw_text(yp, uv, 12, 220, c->name, got ? COL_GREEN : COL_GOLD, 1);
-        nv21_draw_border(yp, uv, 8, 148, 72, 84, 2, got ? COL_GREEN : COL_GOLD);
-
-        /* Bottom-right compact key hint */
-        nv21_dim_rect(yp, 92, 218, 222, 18);
-        nv21_draw_text(yp, uv, 98, 223, "OK:SNAP L:FLIP U/D:CARD R:LAB", COL_TEXT, 1);
-    } else {
-        /* TAB 1: LIVE 64-PIXEL COLOR LAB (HUNGRY MONSTER) */
-        fc_roi_scan_t scan;
-        yuv_t t_yuv = color_bucket_yuv(app->meter.target);
-        yuv_t s_yuv;
-        int ring_t;
-
-        fc_scan_nv21_roi_64(yp, uv, 320u, 240u, 320u, 320u, app->lighting, &scan);
-        fc_color_meter_update(&app->meter, &scan);
-        s_yuv = color_bucket_yuv(app->meter.seen_color);
-
-        /* Top bar */
-        nv21_dim_rect(yp, 0, 0, 320, 24);
-        nv21_draw_text(yp, uv, 8, 8, "COLOR LAB", COL_GOLD, 1);
-        nv21_draw_text(yp, uv, 84, 8, "FIND:", COL_MUTED, 1);
-        nv21_draw_text(yp, uv, 118, 8, color_bucket_name(app->meter.target), t_yuv, 1);
-        nv21_draw_text(yp, uv, 198, 8, app->lighting == FC_LIGHT_DAYLIGHT ? "DAY" : "IND", COL_TEXT, 1);
-        nv21_draw_text(yp, uv, 236, 8, "STK:", COL_MUTED, 1);
-        nv21_draw_num(yp, uv, 266, 8, app->lab_streak, COL_GOLD, 1);
-
-        /* Outer Target Reticle (center 72x72 ROI) */
-        ring_t = (app->meter.charge >= 100u) ? 5 : (2 + (int)(app->meter.charge / 35u));
-        nv21_draw_border(yp, uv, 124, 84, 72, 72, ring_t, t_yuv);
-
-        /* Charge progress bar under reticle */
-        nv21_fill_rect(yp, uv, 124, 160, 72, 8, COL_DARK);
-        if (app->meter.charge > 0u) {
-            int bw = (int)((uint32_t)app->meter.charge * 70u / 100u);
-            nv21_fill_rect(yp, uv, 125, 161, bw, 6, app->meter.locked ? COL_GREEN : t_yuv);
-        }
-
-        /* Inner Live "What I See" Dot */
-        nv21_fill_rect(yp, uv, 152, 112, 16, 16, s_yuv);
-        nv21_draw_border(yp, uv, 152, 112, 16, 16, 2, COL_CREAM);
-
-        /* Studio Monster in bottom-left */
-        nv21_fill_rect(yp, uv, 6, 146, 84, 86, COL_SURFACE);
-        if (app->mon_len > 0u) {
-            nv21_blit_yca(yp, uv, 8, 148, app->mon_data, app->mon_len);
-        }
-        nv21_draw_border(yp, uv, 6, 146, 84, 86, 2, t_yuv);
-
-        if (app->meter.too_dark) {
-            nv21_fill_rect(yp, uv, 108, 34, 104, 18, COL_DARK);
-            nv21_draw_text(yp, uv, 118, 39, "MORE LIGHT!", COL_GOLD, 1);
-        } else if (app->meter.locked) {
-            nv21_fill_rect(yp, uv, 104, 34, 112, 18, COL_GREEN);
-            nv21_draw_text(yp, uv, 114, 39, "LOCKED! OK!", COL_DARK, 1);
-        }
-
-        nv21_dim_rect(yp, 96, 218, 218, 18);
-        nv21_draw_text(yp, uv, 102, 223, "OK:FEED U:LIGHT D:COLOR R:DEX", COL_TEXT, 1);
     }
-
-    /* Capture toast overlay */
-    if (app->toast_ticks > 0u) {
-        nv21_fill_rect(yp, uv, 68, 104, 184, 28, COL_DARK);
-        nv21_draw_border(yp, uv, 68, 104, 184, 28, 2, COL_GOLD);
-        nv21_draw_text(yp, uv, 80, 114, app->toast_msg, COL_GOLD, 1);
-        app->toast_ticks--;
-    }
-
-    *(volatile uint8_t *)0x02075e94u = 2u;
-    svc->dcache_wb(yp, XYX_FB_TOTAL_SIZE);
-    svc->cam_display_frame(frame);
-    svc->cam_display_kick();
+    if (a->st.photo_res > FC_RES_CLEAN_2X) a->st.photo_res = FC_RES_NATIVE_VGA;
+    if (a->st.camera_mode != FC_MODE_FILM_ROLL) a->st.camera_mode = FC_MODE_POINT_AND_SHOOT;
+    if (a->st.film_roll_limit<6 || a->st.film_roll_limit>99) a->st.film_roll_limit = 24;
+    fc_state_seal(&a->st);
+    a->overlay = a->st.hud_enabled != 0;
+    a->volume = 3;
+    a->song_fd = -1;
+    a->motion.ghost_enabled = true;
+    a->wait_release = true;
 }
 
-/* ---------- Static UI Tabs (Tab 2: DEX, Tab 3: PARENT, Tab 4: ARCADE) ---------- */
-static void draw_top_bar(uint8_t *yp, uint8_t *uv, const app_ctx_t *app)
+static bool read_packs(void)
 {
-    static const char *TABS[5] = { "CAM", "LAB", "DEX", "PAR", "ARC" };
-    int i;
-    nv21_fill_rect(yp, uv, 0, 0, 320, 28, COL_DARK);
-    nv21_fill_rect(yp, uv, 0, 27, 320, 1, COL_BORDER);
-    for (i = 0; i < 5; i++) {
-        int tx = 6 + i * 62;
-        int active = (app->tab == (uint8_t)i);
-        nv21_fill_rect(yp, uv, tx, 4, 58, 20, active ? COL_GOLD : COL_SURFACE);
-        nv21_draw_text(yp, uv, tx + 10, 10, TABS[i], active ? COL_DARK : COL_MUTED, 1);
+    quests_t *q = &a->quests;
+    unsigned n = read_file("EXPLORER/QUESTS.BIN",q,sizeof *q);
+    if (n < 8 || strncmp(q->magic,"WQST",4) || q->version!=1 ||
+        !q->count || q->count>MAX_PACKS || n!=8+q->count*sizeof(pack_t)) return false;
+    for (unsigned i=0; i<q->count; i++) for (unsigned j=0; j<5; j++) {
+        const clue_t *c = &q->pack[i].clue[j];
+        if (!c->id || c->id>sizeof a->st.reserved/5 || !c->word[0] || c->word[9] || !q->pack[i].name[0] || q->pack[i].name[11]) return false;
+        for (unsigned k=0; k<j; k++) if (q->pack[i].clue[k].id==c->id) return false;
+    }
+    return true;
+}
+
+static const clue_t *clue(unsigned i) { return &a->quests.pack[a->pack].clue[i]; }
+static bool caught(unsigned i) { return fc_state_is_dex_caught(&a->st,clue(i)->id); }
+
+static bool art(const char *path, uint8_t *dest, unsigned side)
+{
+    unsigned n = 8+side*side*3/2;
+    if (read_file(path,dest,n)==n && !strncmp((char *)dest,"FCYC",4) &&
+        dest[4]==side && !dest[5] && dest[6]==side && !dest[7]) return true;
+    dest[0] = 0;
+    return false;
+}
+
+static void load_pack(void)
+{
+    for (unsigned i=0; i<5; i++) {
+        unsigned id = clue(i)->id;
+        char path[]="CARDS/C000.YCA";
+        path[8] = '0'+id/10;
+        path[9] = '0'+id%10;
+        art(path,a->card[i],64);
     }
 }
 
-static void draw_footer(uint8_t *yp, uint8_t *uv, const char *hint)
+static void load_frame(void)
 {
-    nv21_fill_rect(yp, uv, 0, 222, 320, 18, COL_DARK);
-    nv21_fill_rect(yp, uv, 0, 221, 320, 1, COL_BORDER);
-    nv21_draw_text(yp, uv, 8, 227, hint, COL_MUTED, 1);
+    char path[]="CARDS/F0.NVF";
+    path[7] += a->st.photo_frame;
+    a->frame_ready = a->st.photo_frame && read_file(path,a->frame,sizeof a->frame)==sizeof a->frame;
+    if (a->st.photo_frame && !a->frame_ready) toast("FRAME ERROR");
 }
 
-static void render_static_ui(const fc_xyx_svc_t *svc, app_ctx_t *app)
+static bool jpeg_ok(const char *path, unsigned w, unsigned h)
 {
-    uint8_t *yp = svc->get_fb(0u);
-    uint8_t *uv;
-    int i;
-    if (!yp) return;
-    uv = yp + XYX_FB_Y_SIZE;
-
-    nv21_fill_rect(yp, uv, 0, 0, 320, 240, COL_BG);
-    draw_top_bar(yp, uv, app);
-
-    if (app->tab == 2u) {
-        /* FIELD DEX */
-        uint16_t found_cnt = fc_state_dex_caught_count(&app->state);
-        if (app->dex_detail) {
-            const dex_card_t *c = &DEX_CARDS[app->dex_sel];
-            int col = fc_state_is_dex_caught(&app->state, c->id) ? 1 : 0;
-            uint32_t ylen = 0u;
-            const uint8_t *yca = get_card_yca(svc, app, app->dex_sel, &ylen);
-
-            nv21_fill_rect(yp, uv, 20, 38, 280, 174, COL_SURFACE);
-            nv21_draw_border(yp, uv, 20, 38, 280, 174, 2, col ? COL_GOLD : COL_BORDER);
-            nv21_fill_rect(yp, uv, 36, 56, 80, 80, c->is_color ? c->swatch : COL_CREAM);
-            if (yca) nv21_blit_yca(yp, uv, 44, 64, yca, ylen);
-            nv21_draw_border(yp, uv, 36, 56, 80, 80, 2, col ? COL_GOLD : COL_BORDER);
-            nv21_draw_text(yp, uv, 132, 58, "#", COL_GOLD, 2);
-            nv21_draw_num(yp, uv, 148, 58, (uint32_t)(app->dex_sel + 1), COL_GOLD, 2);
-            nv21_draw_text(yp, uv, 132, 82, c->name, COL_TEXT, 2);
-            nv21_draw_text(yp, uv, 132, 114, col ? "DISCOVERED *" : "UNFOUND", col ? COL_GREEN : COL_MUTED, 1);
-            nv21_draw_text(yp, uv, 36, 156, "OK: HUNT THIS IN LIVE CAM", COL_GOLD, 1);
-            nv21_draw_text(yp, uv, 36, 176, "BACK: RETURN TO GRID", COL_MUTED, 1);
-            draw_footer(yp, uv, "FIELDCAM DEX - OK TO HUNT LIVE");
-        } else {
-            int page = app->dex_sel / 6;
-            int start = page * 6;
-            nv21_draw_text(yp, uv, 12, 33, "FIELD DEX", COL_GOLD, 1);
-            nv21_draw_text(yp, uv, 224, 33, "FOUND:", COL_MUTED, 1);
-            nv21_draw_num(yp, uv, 266, 33, found_cnt, COL_GREEN, 1);
-            nv21_draw_text(yp, uv, 286, 33, "/16", COL_MUTED, 1);
-            for (i = 0; i < 6; i++) {
-                int idx = start + i;
-                int cx = 12 + (i % 3) * 100;
-                int cy = 46 + (i / 3) * 86;
-                if (idx >= 16) break;
-                {
-                    const dex_card_t *c = &DEX_CARDS[idx];
-                    int sel = (idx == (int)app->dex_sel);
-                    int got = fc_state_is_dex_caught(&app->state, c->id) ? 1 : 0;
-                    uint32_t ylen = 0u;
-                    const uint8_t *yca = get_card_yca(svc, app, idx, &ylen);
-                    nv21_fill_rect(yp, uv, cx, cy, 94, 80, COL_SURFACE);
-                    if (yca) nv21_blit_yca(yp, uv, cx + 15, cy + 4, yca, ylen);
-                    else nv21_fill_rect(yp, uv, cx + 16, cy + 8, 62, 52, c->swatch);
-                    if (got) {
-                        nv21_fill_rect(yp, uv, cx + 74, cy + 4, 16, 14, COL_GOLD);
-                        nv21_draw_text(yp, uv, cx + 78, cy + 7, "*", COL_DARK, 1);
-                    }
-                    nv21_draw_text(yp, uv, cx + 8, cy + 70, c->name, sel ? COL_GOLD : COL_TEXT, 1);
-                    nv21_draw_border(yp, uv, cx, cy, 94, 80, sel ? 3 : 1,
-                                     sel ? COL_GOLD : (got ? COL_GREEN : COL_BORDER));
-                }
+    int fd = io->f_open(path,1);
+    if (fd<0) return false;
+    uint8_t *buf = a->scratch;
+    unsigned size = io->f_size(fd), n = size < 2048 ? size : 2048;
+    bool ok = false, dimensions = false;
+    if (n >= 12 && io->f_read(fd,buf,n)==(int)n && buf[0]==255 && buf[1]==216) {
+        for (unsigned p=2; p+9<n && buf[p]==255;) {
+            if (buf[p+1]==255) { p++; continue; }
+            unsigned length = buf[p+2]*256u+buf[p+3];
+            if (length<2 || length+2>n-p) break;
+            if (buf[p+1]==192) {
+                dimensions = length>=11 && buf[p+4]==8 && buf[p+5]*256u+buf[p+6]==h &&
+                             buf[p+7]*256u+buf[p+8]==w;
             }
-            draw_footer(yp, uv, "ARROWS:MOVE  OK:VIEW  UP@TOP:PARENT  BACK:EXIT");
-        }
-    } else if (app->tab == 3u) {
-        /* PARENT SETTINGS */
-        static const char *RES_STR[3] = { "VGA 640X480", "CLEAN 2X", "5MP" };
-        static const char *GAM_STR[3] = { "LOCKED OFF", "PARENT ONLY", "OPEN" };
-        static const char *SND_STR[3] = { "SOFT CLICK", "SILENT", "STOCK" };
-        static const char *MOD_STR[5] = { "EXPLORER", "SHOOT", "VIDEO", "FILM ROLL", "MENU" };
-
-        nv21_draw_text(yp, uv, 14, 36, "PARENT SETTINGS", COL_GOLD, 1);
-        if (app->parent_unlock < 3u) {
-            nv21_fill_rect(yp, uv, 30, 62, 260, 124, COL_SURFACE);
-            nv21_draw_border(yp, uv, 30, 62, 260, 124, 2, COL_GOLD);
-            nv21_draw_text(yp, uv, 68, 84, "PARENT GATE LOCKED", COL_TEXT, 1);
-            nv21_draw_text(yp, uv, 54, 108, "PRESS OK 3 TIMES TO UNLOCK", COL_MUTED, 1);
-            for (i = 0; i < 3; i++) {
-                nv21_fill_rect(yp, uv, 108 + i * 38, 134, 28, 28,
-                               (uint8_t)i < app->parent_unlock ? COL_GOLD : COL_DARK);
-                nv21_draw_border(yp, uv, 108 + i * 38, 134, 28, 28, 1, COL_BORDER);
-            }
-            draw_footer(yp, uv, "OK:UNLOCK  R:ARCADE  L:DEX  BACK:EXIT");
-        } else {
-            const char *labels[4] = { "PHOTO QUALITY", "GAMES POLICY", "SHUTTER SOUND", "CAMERA MODE" };
-            const char *vals[4];
-            vals[0] = RES_STR[app->state.photo_res % FC_RES_COUNT];
-            vals[1] = GAM_STR[app->state.game_policy % FC_GAMES_POLICY_COUNT];
-            vals[2] = SND_STR[app->state.sound_profile % FC_SOUND_COUNT];
-            vals[3] = MOD_STR[app->state.camera_mode % FC_MODE_COUNT];
-            for (i = 0; i < 4; i++) {
-                int ry = 54 + i * 38;
-                int sel = (app->parent_row == (uint8_t)i);
-                nv21_fill_rect(yp, uv, 14, ry, 292, 32, COL_SURFACE);
-                nv21_draw_border(yp, uv, 14, ry, 292, 32, sel ? 2 : 1, sel ? COL_GOLD : COL_BORDER);
-                nv21_draw_text(yp, uv, 24, ry + 12, labels[i], COL_TEXT, 1);
-                nv21_draw_text(yp, uv, 174, ry + 12, vals[i], sel ? COL_GOLD : COL_GREEN, 1);
-            }
-            draw_footer(yp, uv, "U/D:SELECT  OK:TOGGLE  R:ARCADE  BACK:SAVE");
-        }
-    } else {
-        /* ARCADE */
-        static const char *GNAMES[4] = { "PUSHBOX", "MAZE RUN", "STAR FLIGHT", "BLOCK DROP" };
-        nv21_draw_text(yp, uv, 14, 36, "ARCADE (PARENT GATED)", COL_GOLD, 1);
-        if (app->state.game_policy == FC_GAMES_LOCKED_OFF) {
-            nv21_fill_rect(yp, uv, 30, 68, 260, 114, COL_SURFACE);
-            nv21_draw_border(yp, uv, 30, 68, 260, 114, 2, COL_RED);
-            nv21_draw_text(yp, uv, 76, 98, "ARCADE IS LOCKED OFF", COL_TEXT, 1);
-            nv21_draw_text(yp, uv, 54, 126, "ENABLE IN PARENT SETTINGS", COL_MUTED, 1);
-            draw_footer(yp, uv, "R:LIVE CAM  L:PARENT  BACK:EXIT");
-        } else {
-            for (i = 0; i < 4; i++) {
-                int ry = 54 + i * 38;
-                int sel = (app->arcade_sel == (uint8_t)i);
-                nv21_fill_rect(yp, uv, 14, ry, 292, 32, COL_SURFACE);
-                nv21_draw_border(yp, uv, 14, ry, 292, 32, sel ? 2 : 1, sel ? COL_GOLD : COL_BORDER);
-                nv21_draw_text(yp, uv, 26, ry + 12, GNAMES[i], sel ? COL_GOLD : COL_TEXT, 1);
-                nv21_draw_text(yp, uv, 232, ry + 12, "PLAY >", sel ? COL_GREEN : COL_MUTED, 1);
-            }
-            draw_footer(yp, uv, "U/D:PICK  OK:PLAY  R:LIVE CAM  BACK:EXIT");
-        }
-    }
-
-    svc->present();
-}
-
-/* ---------- Main Entry Point (called by crt0.c) ---------- */
-void fc_app_main(const fc_xyx_svc_t *svc)
-{
-    static const fc_color_t LAB_TARGETS[4] = { FC_COL_RED, FC_COL_YELLOW, FC_COL_GREEN, FC_COL_BLUE };
-    app_ctx_t *app;
-    void *mq;
-    int i;
-
-    if (!svc || svc->magic != FC_XYX_SVC_MAGIC) return;
-
-    svc->set_tick(40u);
-    /* Enable Game (11) periodic tick posting (verified in 0x02017fdc / Game 3) */
-    *(volatile uint8_t  *)0x0206c752u = 0u;
-    *(volatile uint16_t *)0x0206c750u = 500u;
-
-    app = (app_ctx_t *)svc->malloc_aligned((uint32_t)sizeof(app_ctx_t), 32u);
-    if (!app) return;
-
-    {
-        uint8_t *p = (uint8_t *)app;
-        uint32_t k;
-        for (k = 0u; k < (uint32_t)sizeof(app_ctx_t); k++) p[k] = 0u;
-    }
-    for (i = 0; i < 6; i++) app->slots[i].card_idx = -1;
-
-    sd_load_state(svc, &app->state);
-    app->mon_len = sd_read_file(svc, "CARDS/MONSTER.YCA", app->mon_data, YCA_MON_MAX);
-    app->lighting = FC_LIGHT_DAYLIGHT;
-    fc_color_meter_init(&app->meter, LAB_TARGETS[0]);
-
-    /* Start directly in Tab 0: LIVE SHOOT VIEWFINDER! */
-    app->tab = 0u;
-    enter_live_cam(svc, app);
-
-    mq = svc->msg_queue_ptr();
-
-    for (;;) {
-        uint8_t err = 0u;
-        uint32_t ev = svc->msg_recv(mq, &err) & 0xFFu;
-        int need_static_draw = 0;
-
-        if (err != 0u) continue;
-
-        if (ev == XYX_EV_TICK) {
-            if (app->tab <= 1u) {
-                render_live_frame(svc, app);
-            }
-            continue;
-        }
-
-        if (ev == XYX_EV_POWER_OFF) {
-            if (app->dirty_state) sd_save_state(svc, &app->state);
-            leave_live_cam(svc, app);
-            svc->mode_request(XYX_MODE_POWEROFF, 0u);
-            break;
-        }
-
-        if (ev == XYX_EV_BACK) {
-            if (app->tab == 2u && app->dex_detail) {
-                app->dex_detail = 0u;
-                need_static_draw = 1;
-            } else {
-                if (app->dirty_state) sd_save_state(svc, &app->state);
-                leave_live_cam(svc, app);
+            if (buf[p+1]==218) {
+                ok = dimensions && length>=8 && size>p+length+4;
                 break;
             }
-        } else if (app->tab == 0u) {
-            /* LIVE SHOOT */
-            if (ev == XYX_EV_OK) {
-                uint8_t cid = DEX_CARDS[app->dex_sel].id;
-                snap_real_photo(svc, app);
-                fc_state_record_capture(&app->state, cid);
-                app->dirty_state = 1u;
-                sd_save_state(svc, &app->state);
-                set_toast(app, "SAVED + DISCOVERED *");
-            } else if (ev == XYX_EV_UP) {
-                app->dex_sel = (uint8_t)((app->dex_sel + 15u) % 16u);
-            } else if (ev == XYX_EV_DOWN) {
-                app->live_style = (uint8_t)((app->live_style + 1u) % 5u);
-            } else if (ev == XYX_EV_LEFT) {
-                if (svc->version >= 2u && svc->flip_lens) {
-                    svc->flip_lens();
-                    set_toast(app, "LENS FLIPPED");
-                }
-            } else if (ev == XYX_EV_RIGHT) {
-                app->tab = 1u; /* -> LIVE COLOR LAB (stays live!) */
-            }
-        } else if (app->tab == 1u) {
-            /* LIVE COLOR LAB */
-            if (ev == XYX_EV_OK) {
-                snap_real_photo(svc, app);
-                if (app->meter.charge >= 50u) {
-                    app->lab_streak++;
-                    app->lab_target_i = (uint8_t)((app->lab_target_i + 1u) & 3u);
-                    fc_color_meter_init(&app->meter, LAB_TARGETS[app->lab_target_i]);
-                    set_toast(app, "YUM! NEXT COLOR *");
-                } else {
-                    set_toast(app, "KEEP HUNTING COLOR!");
-                }
-            } else if (ev == XYX_EV_UP) {
-                app->lighting = (app->lighting == FC_LIGHT_DAYLIGHT) ? FC_LIGHT_INDOOR : FC_LIGHT_DAYLIGHT;
-                set_toast(app, app->lighting == FC_LIGHT_DAYLIGHT ? "DAYLIGHT LUT" : "INDOOR LUT");
-            } else if (ev == XYX_EV_DOWN) {
-                app->lab_target_i = (uint8_t)((app->lab_target_i + 1u) & 3u);
-                fc_color_meter_init(&app->meter, LAB_TARGETS[app->lab_target_i]);
-            } else if (ev == XYX_EV_LEFT) {
-                app->tab = 0u; /* <- LIVE SHOOT */
-            } else if (ev == XYX_EV_RIGHT) {
-                leave_live_cam(svc, app);
-                app->tab = 2u; /* -> FIELD DEX */
-                need_static_draw = 1;
-            }
-        } else if (app->tab == 2u) {
-            /* FIELD DEX */
-            if (app->dex_detail) {
-                if (ev == XYX_EV_OK) {
-                    app->dex_detail = 0u;
-                    app->tab = 0u; /* Jump straight to LIVE SHOOT hunting this card! */
-                    enter_live_cam(svc, app);
-                }
-            } else {
-                if (ev == XYX_EV_RIGHT) {
-                    app->dex_sel = (uint8_t)((app->dex_sel + 1u) % 16u);
-                    need_static_draw = 1;
-                } else if (ev == XYX_EV_LEFT) {
-                    if (app->dex_sel == 0u) {
-                        app->tab = 1u;
-                        enter_live_cam(svc, app);
-                    } else {
-                        app->dex_sel--;
-                        need_static_draw = 1;
-                    }
-                } else if (ev == XYX_EV_DOWN) {
-                    if (app->dex_sel + 3u < 16u) app->dex_sel += 3u;
-                    need_static_draw = 1;
-                } else if (ev == XYX_EV_UP) {
-                    if (app->dex_sel >= 3u) app->dex_sel -= 3u;
-                    else app->tab = 3u;
-                    need_static_draw = 1;
-                } else if (ev == XYX_EV_OK) {
-                    app->dex_detail = 1u;
-                    need_static_draw = 1;
-                }
-            }
-        } else if (app->tab == 3u) {
-            /* PARENT SETTINGS */
-            if (app->parent_unlock < 3u) {
-                if (ev == XYX_EV_OK) { app->parent_unlock++; need_static_draw = 1; }
-                else if (ev == XYX_EV_RIGHT) { app->tab = 4u; need_static_draw = 1; }
-                else if (ev == XYX_EV_LEFT)  { app->tab = 2u; need_static_draw = 1; }
-            } else {
-                if (ev == XYX_EV_UP) {
-                    if (app->parent_row > 0u) app->parent_row--;
-                    else app->tab = 2u;
-                    need_static_draw = 1;
-                } else if (ev == XYX_EV_DOWN) {
-                    app->parent_row = (uint8_t)((app->parent_row + 1u) & 3u);
-                    need_static_draw = 1;
-                } else if (ev == XYX_EV_OK) {
-                    if (app->parent_row == 0u) app->state.photo_res = (uint8_t)((app->state.photo_res + 1u) % FC_RES_COUNT);
-                    else if (app->parent_row == 1u) app->state.game_policy = (uint8_t)((app->state.game_policy + 1u) % FC_GAMES_POLICY_COUNT);
-                    else if (app->parent_row == 2u) app->state.sound_profile = (uint8_t)((app->state.sound_profile + 1u) % FC_SOUND_COUNT);
-                    else app->state.camera_mode = (uint8_t)((app->state.camera_mode + 1u) % FC_MODE_COUNT);
-                    app->dirty_state = 1u;
-                    need_static_draw = 1;
-                } else if (ev == XYX_EV_RIGHT) {
-                    app->tab = 4u;
-                    need_static_draw = 1;
-                } else if (ev == XYX_EV_LEFT) {
-                    app->tab = 2u;
-                    need_static_draw = 1;
-                }
-            }
-        } else {
-            /* ARCADE */
-            if (ev == XYX_EV_LEFT) {
-                app->tab = 3u;
-                need_static_draw = 1;
-            } else if (ev == XYX_EV_RIGHT) {
-                app->tab = 0u;
-                enter_live_cam(svc, app);
-            } else if (app->state.game_policy != FC_GAMES_LOCKED_OFF) {
-                if (ev == XYX_EV_UP && app->arcade_sel > 0u) { app->arcade_sel--; need_static_draw = 1; }
-                else if (ev == XYX_EV_DOWN) { app->arcade_sel = (uint8_t)((app->arcade_sel + 1u) & 3u); need_static_draw = 1; }
-                else if (ev == XYX_EV_OK && svc->stock_games[app->arcade_sel]) {
-                    svc->stock_games[app->arcade_sel]();
-                    svc->set_tick(40u);
-                    svc->pause_cam();
-                    svc->disp_en(1u);
-                    need_static_draw = 1;
-                }
-            }
-        }
-
-        if (need_static_draw && app->tab >= 2u) {
-            render_static_ui(svc, app);
+            p += 2+length;
         }
     }
+    /* The board pads files to sectors. Check backwards without buffering the JPEG. */
+    if (ok) {
+        ok=false;
+        unsigned limit=size>32768?size-32768:0;
+        while (size>limit) {
+            n=size-limit;
+            if (n>sizeof a->scratch) n=sizeof a->scratch;
+            if (io->f_seek(fd,size-n,0)<0 || io->f_read(fd,buf,n)!=(int)n) break;
+            size-=n;
+            while (n && (buf[n-1]==0 || buf[n-1]==255)) n--;
+            if (!n) continue;
+            if (n==1 && size && buf[0]==217) {
+                ok=io->f_seek(fd,size-1,0)>=0 && io->f_read(fd,buf,1)==1 && buf[0]==255;
+            } else ok=n>=2 && buf[n-2]==255 && buf[n-1]==217;
+            break;
+        }
+    }
+    io->f_close(fd);
+    return ok;
+}
 
-    svc->free_mem(app);
+/* FCW3 reserves enough for the five digits of each camera filename. */
+static bool media_path(const char *p, bool movie)
+{
+    if (!p || strlen(p)!=18 || strncmp(p,movie?"VIDEO/MOV":"PHOTO/PHO",9) ||
+        strcmp(p+14,movie?".AVI":".JPG")) return false;
+    for (int i=9; i<14; i++) if (p[i]<'0' || p[i]>'9') return false;
+    return true;
+}
+
+static uint8_t *photo_ref(void) { return a->st.reserved + (clue(a->target)->id-1u)*5u; }
+
+static void review_path(void)
+{
+    memcpy(a->path,"PHOTO/PHO00000.JPG",19);
+    memcpy(a->path+9,photo_ref(),5);
+    if (!media_path(a->path,false)) a->path[0]=0;
+    a->media_type=4;
+}
+
+static int heart_offset(void)
+{
+    if (!a->path[0]) return -1;
+    for (int i=0; a->fav[i]; i+=19)
+        if (!strncmp(a->fav+i,a->path,18)) return i;
+    return -1;
+}
+
+static bool read_favs(const char *path)
+{
+    int fd = io->f_open(path,1);
+    if (fd<0) return false;
+    unsigned n = io->f_size(fd);
+    bool ok = n && n<=FAV_CAP && io->f_read(fd,a->fav,n)==(int)n;
+    io->f_close(fd);
+    if (!ok || n%19!=2 || a->fav[n-2]!='#' || a->fav[n-1]!='\n') return false;
+    a->fav[n-2]=0;
+    for (unsigned i=0; i<n-2; i+=19) {
+        if (a->fav[i+18]!='\n') return false;
+        a->fav[i+18]=0;
+        if (!media_path(a->fav+i,false) && !media_path(a->fav+i,true)) return false;
+        a->fav[i+18]='\n';
+    }
+    return true;
+}
+
+static void favorites(void)
+{
+    a->fav_error=false;
+    if (read_favs("EXPLORER/FAVS.TXT") || read_favs("EXPLORER/FAVS.BAK")) return;
+    int fd=io->f_open("EXPLORER/FAVS.TXT",1);
+    if (fd<0) fd=io->f_open("EXPLORER/FAVS.BAK",1);
+    if (fd>=0) { io->f_close(fd); a->fav_error=true; }
+    a->fav[0]=0;
+}
+
+static bool store_favs(const char *path)
+{
+    unsigned n = strlen(a->fav);
+    memcpy(a->fav+n,"#\n",3);
+    bool ok = write_verified(path,a->fav,n+2);
+    a->fav[n]=0;
+    return ok;
+}
+
+static void toggle_heart(void)
+{
+    int off=heart_offset();
+    unsigned n=strlen(a->fav);
+    if (a->fav_error || a->hw.sd!=4 || !a->path[0] ||
+        (off<0 && n+21>FAV_CAP) || !store_favs("EXPLORER/FAVS.BAK")) {
+        toast("SD ERROR"); return;
+    }
+    if (off<0) {
+        memcpy(a->fav+n,a->path,18);
+        a->fav[n+18]='\n';
+        a->fav[n+19]=0;
+    } else {
+        for (unsigned i=(unsigned)off; i<=n-19; i++) a->fav[i]=a->fav[i+19];
+    }
+    if (!store_favs("EXPLORER/FAVS.TXT")) { favorites(); toast("SD ERROR"); }
+    else a->drawing=true;
+}
+
+static void box(int x,int top,int w,int h,yuv_t color) { nv21_fill_rect(y,uv,x,top,w,h,color); }
+static void rim(int x,int top,int w,int h,yuv_t color) { nv21_draw_border(y,uv,x,top,w,h,2,color); }
+static void label(int x,int top,const char *s,yuv_t c) { nv21_draw_text(y,uv,x,top,s,c,2); }
+static void center(int x,int top,const char *s,yuv_t c) { label(x-6*(int)strlen(s)+1,top,s,c); }
+static void number(int x,int top,unsigned n,yuv_t c) { nv21_draw_num(y,uv,x,top,n,c,2); }
+
+static void badge(int x,int top,bool heart,bool filled)
+{
+    static const unsigned stars[] = {8,8,28,127,62,62,54,34};
+    static const unsigned hearts[] = {54,127,127,127,62,28,8,0};
+    for (int j=0;j<8;j++) for (int i=0;i<7;i++)
+        if ((heart?hearts:stars)[j] & (1u<<i))
+            box(x+i*2-6,top+j*2-8,2,2,filled?(heart?COL_PINK:COL_GOLD):COL_BORDER);
+}
+
+static void status(void)
+{
+    unsigned level=a->hw.battery;
+    yuv_t c = level<2 ? COL_RED : COL_GREEN;
+    if (a->hw.sd==4) {
+        box(254,8,14,16,COL_CREAM);
+        box(254,8,4,4,COL_DARK);
+        box(258,16,6,6,COL_DARK);
+    } else label(242,8,"SD!",COL_RED);
+    rim(278,10,28,14,COL_TEXT);
+    box(306,14,2,6,COL_TEXT);
+    if (a->hw.usb || level==5) label(286,10,"+",COL_GOLD);
+    else if (level<=4) box(282,14,level*5,6,c);
+}
+
+static void header(const char *title)
+{
+    box(0,0,320,32,COL_DARK);
+    box(10,8,4,16,COL_GOLD);
+    box(16,8,4,16,COL_GREEN);
+    box(22,8,4,16,COL_RED);
+    label(34,10,title,COL_CREAM);
+    status();
+}
+
+static void footer(const char *s)
+{
+    box(0,212,320,28,COL_DARK);
+    center(160,220,s,COL_GOLD);
+}
+
+static void elapsed(unsigned ms)
+{
+    unsigned t=ms/1000;
+    number(t>=600?226:238,10,t/60,COL_TEXT);
+    label(250,10,":",COL_MUTED);
+    number(264,10,(t%60)/10,COL_TEXT);
+    number(276,10,t%10,COL_TEXT);
+}
+
+static void notification(void)
+{
+    if (!a->toast) return;
+    int w=(int)strlen(a->toast)*12+16;
+    if (w<120) w=120;
+    box(160-w/2,196,w,26,COL_GOLD);
+    center(160,202,a->toast,COL_BG);
+}
+
+static bool has_art(unsigned i) { return a->card[i][0] || clue(i)->id<=6; }
+static void picture(unsigned i,int x,int top,bool small,bool muted)
+{
+    const clue_t *c = clue(i);
+    int size = small?24:64;
+    if (c->id<=6) {
+        int pad=small?2:7;
+        yuv_t swatch = {(77*c->r+150*c->g+29*c->b)>>8,
+            128+((-43*c->r-85*c->g+128*c->b)>>8),128+((128*c->r-107*c->g-21*c->b)>>8)};
+        box(x,top,size,size,COL_CREAM);
+        box(x+pad,top+pad,size-2*pad,size-2*pad,swatch);
+        return;
+    }
+    const uint8_t *tile=a->card[i]+8;
+    for (int j=0;j<size;j++) for (int k=0;k<size;k++) {
+        int u=k*64/size, v=j*64/size;
+        uint8_t luma=tile[v*64+u];
+        y[(top+j)*320+x+k]=muted?luma*225/256:luma;
+        if (!((j|k)&1)) for (int b=0;b<2;b++) {
+            int value=tile[4096+(v/2)*64+(u&~1)+b];
+            uv[(top+j)/2*320+x+k+b]=muted?128+((value-128)*5)/8:value;
+        }
+    }
+}
+
+static void caption(int x,int top,const char *text,yuv_t color)
+{
+    int n=(int)strlen(text);
+    if (n<=7) { center(x,top,text,color); return; }
+    int step=n==8?11:10;
+    for (int j=0;j<n;j++)
+        nv21_draw_char(y,uv,x-step*n/2+j*step,top,text[j],color,2);
+}
+
+static void grid(bool dex)
+{
+    header(dex?"FIELD DEX":(a->st.owner_name[0]?a->st.owner_name:"FIELD CAM"));
+    if (dex) {
+        box(162,0,158,32,COL_DARK);
+        center(240,10,a->quests.pack[a->pack].name,COL_GOLD);
+    }
+    int found=0;
+    for (unsigned i=0;i<6;i++) {
+        int x=12+(i%3)*102, top=44+(i/3)*98;
+        bool selected = (dex?a->focus:a->home)==i;
+        bool done = dex && i<5 && caught(i);
+        if (selected) rim(x-5,top-5,102,98,COL_GOLD);
+        box(x,top,92,88,COL_SURFACE);
+        if (dex && i==5) {
+            center(x+46,top+8,"PACK",COL_MUTED);
+            number(x+28,top+34,found,COL_GOLD);
+            label(x+40,top+34,"/5",COL_TEXT);
+            unsigned total=0;
+            for (unsigned j=0;j<a->quests.count;j++) for (int k=0;k<5;k++)
+                total+=fc_state_is_dex_caught(&a->st,a->quests.pack[j].clue[k].id);
+            number(x+16,top+62,total,COL_TEXT);
+            label(x+40,top+62,"/",COL_MUTED);
+            number(x+52,top+62,a->quests.count*5,COL_TEXT);
+            continue;
+        }
+        const char *word=dex?clue(i)->word:labels[i];
+        if (dex && has_art(i)) picture(i,x+14,top+4,false,!done);
+        if (!dex) {
+            char path[20]="CARDS/";
+            unsigned len=strlen(icons[i]);
+            memcpy(path+6,icons[i],len);
+            memcpy(path+6+len,".YCA",5);
+            if (art(path,a->icon,64)) nv21_blit_yca(y,uv,x+14,top+4,a->icon,TILE);
+        }
+        caption(x+46,top+(dex && !has_art(i)?36:70),word,selected?COL_GOLD:COL_TEXT);
+        if (done) {
+            found++;
+            rim(x,top,92,88,COL_GOLD);
+            box(x+68,top+2,22,22,COL_DARK);
+            badge(x+78,top+14,false,true);
+        }
+    }
+    if (a->gate.progress_pct) {
+        box(80,212,160,14,COL_DARK);
+        box(82,214,a->gate.progress_pct*156/100,10,COL_GOLD);
+    }
+}
+
+static void hunt_hud(void)
+{
+    unsigned id=a->target;
+    const char *word=clue(id)->word;
+    bool art_ok=has_art(id);
+    if (a->overlay) {
+        box(0,0,320,28,COL_DARK);
+        if (art_ok) picture(id,6,2,true,false);
+        label(art_ok?38:6,8,word,COL_CREAM);
+        for (int i=0;i<5;i++) badge(223+20*i,14,false,caught(i));
+        for (int i=0;i<4;i++) {
+            int x=(i&1)?306:12, t=(i&2)?226:36;
+            int l=(i&1)?292:12, b=(i&2)?212:36;
+            box(l-1,t-1,18,4,COL_DARK); box(x-1,b-1,4,18,COL_DARK);
+            box(l,t,16,2,COL_GOLD); box(x,b,2,16,COL_GOLD);
+        }
+    }
+    if (a->peek) {
+        if (art_ok) {
+            box(108,62,104,116,COL_CREAM);
+            rim(108,62,104,116,COL_DARK);
+            picture(id,128,72,false,false);
+            caption(160,150,word,COL_DARK);
+        } else {
+            box(96,94,128,52,COL_CREAM);
+            center(160,112,word,COL_BG);
+        }
+    }
+}
+
+static void border(void)
+{
+    if (!a->frame_ready) return;
+    for (int j=0;j<120;j++) for (int i=0;i<160;i++) {
+        uint8_t value=a->frame[j*160+i];
+        if (!value) continue;
+        int p=j*640+2*i, q=19200+(j/2)*160+(i&~1);
+        y[p]=y[p+1]=y[p+320]=y[p+321]=value;
+        uv[j*320+2*i]=a->frame[q]; uv[j*320+2*i+1]=a->frame[q+1];
+    }
+}
+
+static void camera_hud(void)
+{
+    bool video=a->screen==VIDEO;
+    box(0,0,320,32,COL_DARK);
+    rim(10,10,22,14,COL_CREAM);
+    if (video) box(34,12,4,10,COL_RED);
+    else box(14,6,10,4,COL_CREAM);
+    box(18,14,6,6,a->shake.is_steady?COL_GREEN:COL_GOLD);
+    number(42,10,1+(a->hw.lens!=0),COL_TEXT);
+    if (a->recording) {
+        label(70,10,"REC",COL_RED);
+        elapsed(a->now-a->started);
+        return;
+    }
+    if (video) label(68,10,"640X480",COL_CREAM);
+    else if (a->stop) {
+        label(68,10,"MOTION",COL_CREAM);
+        number(152,10,a->motion.frame_count,COL_GOLD);
+        if (a->motion.ghost_enabled) rim(210,10,16,14,COL_BLUE);
+    } else if (a->st.camera_mode==FC_MODE_FILM_ROLL) {
+        label(66,10,"ROLL",COL_CREAM);
+        number(128,10,a->st.film_roll_count,COL_GOLD);
+        label(156,10,"/",COL_MUTED);
+        number(170,10,a->st.film_roll_limit,COL_CREAM);
+    } else {
+        label(62,10,a->st.photo_res?"2X":"1X",COL_CREAM);
+        if (a->st.creative_look) {
+            box(104,10,6,12,COL_BLUE); box(110,10,6,12,COL_GREEN); box(116,10,6,12,COL_RED);
+            number(126,10,a->st.creative_look,COL_TEXT);
+        }
+        if (a->frame_ready) { rim(150,10,20,14,COL_GOLD); number(174,10,a->st.photo_frame,COL_TEXT); }
+        if (a->selfie) label(202,10,"3S",COL_GOLD);
+    }
+    status();
+}
+
+static void lab_target(void)
+{
+    fc_color_meter_init(&a->meter,a->lab==2 ? recipes[a->recipe][a->stage] : colors[a->stage]);
+}
+
+static void lab_hud(void)
+{
+    header(lab_names[a->lab]);
+    yuv_t color=color_bucket_yuv(a->meter.target);
+    box(8,40,24,24,color);
+    box(32,40,114,24,COL_DARK);
+    label(38,46,color_bucket_name(a->meter.target),COL_TEXT);
+    rim(118,88,84,64,COL_DARK);
+    rim(120,90,80,60,a->meter.locked?COL_GREEN:color);
+    box(120,156,80,8,COL_DARK);
+    box(120,156,a->meter.charge*80/100,8,color);
+    box(154,168,12,12,color_bucket_yuv(a->meter.seen_color));
+    if (!a->lab) {
+        nv21_blit_yca(y,uv,228,120,a->monster,sizeof a->monster);
+        number(270,94,a->streak,COL_GOLD);
+    } else if (a->lab==1) {
+        for (unsigned j=0;j<64;j++) {
+            memcpy(y+(j+118)*320+238,a->poster+j*64,64);
+            if (j<32) memcpy(uv+(j+59)*320+238,a->poster+4096+j*64,64);
+        }
+        rim(236,116,68,68,COL_CREAM);
+    } else {
+        box(216,70,90,50,COL_DARK);
+        for (unsigned i=0;i<2;i++) {
+            box(228+44*i,78,22,22,color_bucket_yuv(recipes[a->recipe][i]));
+            if (i<a->stage) rim(224+44*i,74,30,30,COL_CREAM);
+        }
+        label(254,82,"+",COL_CREAM);
+        center(260,104,results[a->recipe+1],COL_CREAM);
+    }
+    footer(a->meter.too_dark?"MORE LIGHT":a->meter.locked?"OK  SNAP":"FIND THE COLOUR");
+}
+
+static void paint(void)
+{
+    /* Four masks paint a hot-air balloon from the sampled viewfinder texture. */
+    uint8_t mask[768]={0};
+    for (int j=0;j<64;j+=2) for (int i=0;i<64;i+=2) {
+        int dx=i-32, dy=j-24;
+        if (dx*dx+dy*dy>484 ? !(j>=48 && j<58 && i>=24 && i<40 && a->stage==3)
+                             : (int)a->stage!=(i-10)/12) continue;
+        int p=j*64+i, q=4096+j*32+i;
+        mask[p/8]|=3u<<(p%8);
+        mask[p/8+8]|=3u<<(p%8);
+        mask[q/8]|=3u<<(q%8);
+    }
+    fc_paint_by_world_apply_mask(a->poster,a->texture,mask,sizeof a->poster);
+}
+
+static bool film(void) { return a->st.camera_mode==FC_MODE_FILM_ROLL; }
+static bool live(unsigned screen) { return screen==VIDEO || screen==SHOOT || screen==LAB; }
+static bool arcade_allowed(void) { return fc_gatekeeper_can_open_games(&a->st,a->unlocked); }
+
+static void row(unsigned index,unsigned selected,const char *name,const char *value)
+{
+    int t=38+(index%6)*28;
+    bool focus=index==selected;
+    box(10,t,300,26,focus?COL_GOLD:COL_SURFACE);
+    label(18,t+6,name,focus?COL_BG:COL_CREAM);
+    label(302-12*(int)strlen(value),t+6,value,focus?COL_DARK:COL_GOLD);
+}
+
+static void settings(void)
+{
+    static const char *const sounds[]={"SOFT","SILENT","WOOD"};
+    static const char *const games[]={"PARENT","OFF","OPEN"};
+    header("SETTINGS");
+    if (!a->unlocked) {
+        if (arcade_allowed()) footer("RIGHT  ARCADE");
+        rim(138,64,44,42,COL_GOLD);
+        box(128,88,64,44,COL_GOLD);
+        box(156,100,10,20,COL_DARK);
+        center(160,154,"HOLD OK  3S",COL_CREAM);
+        box(60,184,200,8,COL_BORDER);
+        box(60,184,2*a->gate.progress_pct,8,COL_GOLD);
+    } else if (a->owner_edit) {
+        center(160,76,"OWNER",COL_MUTED);
+        center(160,110,a->owner,COL_TEXT);
+        box(88+12*a->cursor,130,10,4,COL_GOLD);
+        footer("OK SAVE   BACK CANCEL");
+    } else {
+        row(0,a->row,"OWNER",a->st.owner_name);
+        row(1,a->row,"PHOTO",a->st.photo_res?"2X 1280X960":"NATIVE 640X480");
+        row(2,a->row,"SOUND",sounds[a->st.sound_profile]);
+        row(3,a->row,"GAMES",games[a->st.game_policy]);
+        row(4,a->row,"SHOOT",film()?"FILM ROLL":"NORMAL");
+        row(5,a->row,"ARCADE",arcade_allowed()?"PLAY":"LOCKED");
+        footer("OK SELECT   BACK SAVE");
+    }
+}
+
+static void tools(void)
+{
+    header("CAMERA TOOLS");
+    row(0,a->tool,"LOOK",looks[a->st.creative_look]);
+    row(1,a->tool,"FRAME",frames[a->st.photo_frame]);
+    row(2,a->tool,"SELFIE",a->selfie?"3 SEC":"OFF");
+    row(3,a->tool,"MOTION",a->stop?"ON":"OFF");
+    row(4,a->tool,"FIELD DEX","FIND");
+    row(5,a->tool,"COLOUR LAB",lab_names[a->lab]);
+    footer(a->tool<2?"PREVIEW ONLY":"OK SELECT   BACK SHOOT");
+}
+
+static void media(unsigned index)
+{
+    a->item=(int)index;
+    a->path[0]=0;
+    if (a->count<=0) return;
+    const char *p=xyx_item(a->item,&a->media_type);
+    if (media_path(p,a->media_type!=4)) memcpy(a->path,p,19);
+}
+
+static void album(void)
+{
+    bool review=a->screen==REVIEW;
+    bool photo=a->media_type==4;
+    int fd=a->path[0]?io->f_open(a->path,1):-1;
+    a->media_ok=fd>=0;
+    if (fd>=0) {
+        if (photo) {
+            io->dcache_wb(y,XYX_FB_TOTAL_SIZE);
+            a->media_ok=xyx_decode(fd,y);
+            io->dcache_inval(y,XYX_FB_TOTAL_SIZE);
+        }
+        io->f_close(fd);
+    }
+    if (!a->media_ok) {
+        box(0,0,320,240,COL_BG);
+        center(160,112,!review && a->count<=0?"EMPTY":"FILE ERROR",COL_CREAM);
+    } else if (!photo) {
+        box(118,68,84,80,COL_SURFACE);
+        for (int i=0;i<16;i++) box(146+i*2,82+i*3/2,2,50-i*3,COL_GOLD);
+        center(160,164,a->path+6,COL_TEXT);
+    }
+    header(review?clue(a->target)->word:photo?"ALBUM":"VIDEO");
+    if (heart_offset()>=0) badge(224,16,true,true);
+    if (!review && a->item>0) number(126,10,a->item,COL_CREAM);
+    if (review) footer("OK RETAKE   BACK DEX");
+    else if (a->media_ok) footer(photo?"OK FAVOURITE   L/R MOVE":"OK PLAY   UP FAVOURITE");
+}
+
+static const char *track_name(void) { return a->names+a->track*TRACK_BYTES; }
+
+static void player(void)
+{
+    if (a->dimmed) { box(0,0,320,240,COL_DARK); return; }
+    header("MUSIC");
+    if (a->tracks<=0) {
+        center(160,110,a->tracks<0?"PLAYER ERROR":"NO TRACKS",COL_CREAM);
+        footer("MP3/");
+        return;
+    }
+    int state=a->song_fd<0?IDLE:xyx_song_state();
+    box(118,48,84,82,COL_SURFACE);
+    if (state==PLAYING) { box(142,68,12,42,COL_GOLD); box(166,68,12,42,COL_GOLD); }
+    else for (int i=0;i<16;i++) box(146+i*2,62+i*3/2,2,50-i*3,COL_GOLD);
+    for (int i=0;i<6;i++) {
+        box(36+2*i,86-2*i,4,4,COL_MUTED); box(36+2*i,86+2*i,4,4,COL_MUTED);
+        box(280-2*i,86-2*i,4,4,COL_MUTED); box(280-2*i,86+2*i,4,4,COL_MUTED);
+    }
+    char name[25];
+    unsigned n=0;
+    while (n<24 && track_name()[n]) {
+        char ch=track_name()[n];
+        name[n++]=ch=='_'?' ':ch;
+    }
+    name[n]=0;
+    center(160,142,name,COL_CREAM);
+    number(24,178,a->track+1,COL_GOLD);
+    label(62,178,"/",COL_MUTED);
+    number(80,178,a->tracks,COL_CREAM);
+    label(152,178,"VOL",COL_MUTED);
+    for (unsigned i=0;i<5;i++) box(200+i*20,178,16,14,a->volume>i?COL_GREEN:COL_BORDER);
+    footer(state==PLAYING?"OK PAUSE   L/R SKIP":"OK PLAY   L/R SKIP");
+}
+
+static void draw(void)
+{
+    if (a->movie || live(a->screen) || !a->drawing) return;
+    y=io->get_fb(0);
+    if (!y) return;
+    uv=y+XYX_FB_Y_SIZE;
+    box(0,0,320,240,COL_BG);
+    switch (a->screen) {
+    case HOME: grid(false); break;
+    case DEX: grid(true); break;
+    case TOOLS: tools(); break;
+    case SETTINGS: settings(); break;
+    case ARCADE:
+        header("ARCADE");
+        for (unsigned i=0;i<4;i++) {
+            char name[]="GAME 1";
+            name[5]+=i;
+            row(i,a->arcade,name,"PLAY");
+        }
+        break;
+    case ALBUM: case REVIEW: album(); break;
+    case MUSIC: player(); break;
+    }
+    notification();
+    io->dcache_wb(y,XYX_FB_TOTAL_SIZE);
+    io->present();
+    a->drawing=false;
+}
+
+static void song_stop(void)
+{
+    if (a->song_fd<0) return;
+    xyx_song_stop();
+    io->f_close(a->song_fd);
+    a->song_fd=-1;
+}
+
+static void song_start(void)
+{
+    song_stop();
+    char path[134]="MP3/";
+    const char *name=track_name();
+    unsigned len=strlen(name);
+    if (len<5 || len>127 || memchr(name,'/',len) || memchr(name,'\\',len) || memchr(name,':',len)) {
+        toast("TRACK ERROR");
+        return;
+    }
+    memcpy(path+4,name,len+1);
+    a->song_fd=io->f_open(path,1);
+    if (a->song_fd<0 || !xyx_song(a->song_fd,a->volume)) {
+        song_stop();
+        toast("TRACK ERROR");
+    }
+    a->drawing=true;
+}
+
+static void leave(void)
+{
+    if (a->movie) { xyx_movie_stop(); a->movie=false; }
+    if (a->screen==MUSIC && a->names) {
+        song_stop();
+        if (a->tracks>=0) xyx_music_exit();
+        io->free_mem(a->names);
+        a->names=NULL;
+    }
+    if (a->recording) { xyx_finish(); a->recording=false; }
+    if (live(a->screen)) xyx_preview(false);
+    if (a->dirty && !save()) toast("SD ERROR");
+    a->timer=(fc_selfie_timer_t){0};
+    a->pending=a->peek=a->ready=false;
+}
+
+static void enter(unsigned screen)
+{
+    a->toast=NULL;
+    leave();
+    if (screen==ARCADE && !arcade_allowed()) screen=HOME;
+    if ((screen==ALBUM || screen==REVIEW) && film() && a->st.film_roll_count<a->st.film_roll_limit) {
+        screen=HOME; toast("ROLL LOCKED");
+    }
+    if (screen==DEX && !read_packs()) {
+        screen=HOME; toast("PACK ERROR");
+    }
+    a->screen=screen;
+    a->hold=false;
+    if (screen<=MUSIC) a->home=screen;
+    if (screen!=SHOOT && screen!=REVIEW && screen!=DEX) a->hunt=false;
+    if (screen!=SHOOT && screen!=TOOLS) a->selfie=a->stop=false;
+    a->drawing=true;
+    a->wait_release=true;
+    fc_gatekeeper_init(&a->gate);
+    if (screen!=SETTINGS && screen!=ARCADE) a->unlocked=false;
+
+    if (live(screen)) {
+        if (screen==SHOOT) load_frame();
+        if (screen==LAB) {
+            art("CARDS/MONSTER.YCA",a->monster,80);
+            memset(a->poster,128,sizeof a->poster);
+            memset(a->poster,42,4096);
+            a->stage=0;
+            lab_target();
+        }
+        fc_shake_init(&a->shake);
+        xyx_preview(true);
+        a->last_frame=a->now;
+    } else if (screen==DEX) {
+        a->pack=a->st.active_pack_idx%a->quests.count;
+        a->focus=a->target=a->st.active_target_idx;
+        load_pack();
+    } else if (screen==REVIEW || screen==ALBUM) {
+        favorites();
+        if (screen==REVIEW) review_path();
+        else {
+            a->count=xyx_count();
+            media(a->count>0?a->count:0);
+        }
+    } else if (screen==MUSIC) {
+        a->names=io->malloc_aligned(512*TRACK_BYTES,64);
+        a->tracks=-1;
+        a->track=0;
+        a->dimmed=false;
+        a->dimmer=(fc_music_dimmer_t){0};
+        if (a->names) {
+            memset(a->names,0,512*TRACK_BYTES);
+            a->tracks=xyx_tracks(a->names);
+            if (a->tracks>512) { xyx_music_exit(); a->tracks=-1; }
+        }
+    }
+}
+
+static void lab_success(void)
+{
+    if (a->lab==1) paint();
+    if (a->lab==2) {
+        if (a->stage) {
+            toast(results[fc_alchemy_mix(recipes[a->recipe][0],a->meter.target)]);
+            a->recipe=(a->recipe+1)%4;
+        } else toast("MIX!");
+        a->stage^=1;
+    } else {
+        a->stage=(a->stage+1)%4;
+        if (!a->lab) a->streak++;
+        toast(a->lab?(a->stage?"PAINT!":"DONE!"):"YUM!");
+    }
+    lab_target();
+}
+
+static void capture(void)
+{
+    unsigned scale=a->st.photo_res+1;
+    char path[20]={0};
+    a->pending=false;
+    if (a->hw.sd!=4 || !xyx_photo(io,640*scale,480*scale,path) || !media_path(path,false) ||
+        !jpeg_ok(path,640*scale,480*scale)) { toast("SAVE ERROR"); return; }
+    fieldcam_state_t prev=a->st;
+    if (a->hunt) a->st.camera_mode=FC_MODE_EXPLORER;
+    fc_capture_result_t result=fc_state_record_capture(&a->st,a->hunt?clue(a->target)->id:FC_DEX_MAX_ITEMS);
+    a->st.camera_mode=prev.camera_mode;
+    if (a->hunt) {
+        memcpy(photo_ref(),path+9,5);
+        a->st.active_target_idx=a->target;
+    }
+    if (!save()) {
+        a->st=prev;
+        toast("SD ERROR");
+        return;
+    }
+    xyx_click(a->st.sound_profile);
+    if (a->stop) {
+        memcpy(a->ghost,a->candidate,GHOST);
+        fc_stopmotion_add(&a->motion);
+    }
+    if (a->screen==LAB) lab_success();
+    else toast(result==FC_CAPTURE_NEW_DISCOVERY?"NEW FIND":result==FC_CAPTURE_UPGRADED_SHOT?"UPDATED":"SAVED");
+}
+
+static void shutter(void)
+{
+    if (a->pending || a->timer.seconds_left) return;
+    a->peek=false;
+    if (!a->ready) { toast("CAMERA BUSY"); return; }
+    if (a->hw.sd!=4) { toast("NO SD"); return; }
+    if (!a->hunt && film() && a->st.film_roll_count>=a->st.film_roll_limit) { toast("ROLL FULL"); return; }
+    if (a->screen==LAB && !a->meter.locked) { toast("FIND COLOUR"); return; }
+    if (fc_selfie_timer_update(&a->timer,a->selfie,true,a->now)) {
+        fc_sharp_gate_begin(&a->sharp,a->now,5,60,160,0);
+        a->pending=true;
+    }
+}
+
+static void finder(void)
+{
+    xyx_frame_t *f=xyx_acquire();
+    if (!f) {
+        if (a->now-a->last_frame>2000 && !a->recording) {
+            enter(HOME); toast("CAMERA ERROR");
+        }
+        return;
+    }
+    a->last_frame=a->now;
+    a->ready=true;
+    y=f->y; uv=f->vu;
+    io->dcache_inval(y,XYX_FB_Y_SIZE);
+    io->dcache_inval(uv,XYX_FB_UV_SIZE);
+    fc_luma_view_t view={y,XYX_FB_Y_SIZE,320,320,240,1,0};
+    fc_shake_update(&a->shake,&view);
+    bool snap=a->pending && fc_sharp_gate_feed(&a->sharp,&view,a->now)==FC_GATE_COMMIT_CURRENT;
+    if (a->screen==LAB) {
+        fc_roi_scan_t roi;
+        fc_scan_nv21_roi_64(y,uv,320,240,320,320,a->lighting,&roi);
+        fc_color_meter_update(&a->meter,&roi);
+        if (snap && (roi.votes[a->meter.target]<FC_MATCH_VOTES_MIN || !a->meter.locked)) {
+            a->pending=snap=false;
+            toast("TRY AGAIN");
+        }
+        if (snap && a->lab==1) {
+            for (int i=0;i<64;i++) {
+                memcpy(a->texture+i*64,y+(i+88)*320+128,64);
+                if (i<32) memcpy(a->texture+4096+i*64,uv+(i+44)*320+128,64);
+            }
+        }
+        lab_hud();
+    } else {
+        if (a->stop) {
+            if (snap) for (int i=0;i<GHOST;i++) a->candidate[i]=y[(i/80)*1280+(i%80)*4];
+            if (fc_stopmotion_ghost_pct(&a->motion))
+                for (int j=0;j<240;j++) for (int i=0;i<320;i++)
+                    y[j*320+i]=(3*y[j*320+i]+a->ghost[(j/4)*80+i/4])/4;
+        }
+        if (a->screen==SHOOT) { apply_live_style(y,uv,a->st.creative_look); border(); }
+        if (a->hunt) hunt_hud();
+        else camera_hud();
+        if (a->timer.seconds_left) {
+            box(128,78,64,80,COL_DARK);
+            nv21_draw_num(y,uv,136,88,a->timer.seconds_left,COL_GOLD,9);
+        }
+    }
+    notification();
+    io->dcache_wb(y,XYX_FB_Y_SIZE);
+    io->dcache_wb(uv,XYX_FB_UV_SIZE);
+    xyx_present(f);
+    if (snap) {
+        capture();
+        if (io->now_ms) a->last_frame=io->now_ms();
+    }
+}
+
+static unsigned cycle(unsigned pos,unsigned count,bool prev)
+{
+    return (pos+(prev?count-1:1))%count;
+}
+
+static void end_clip(void)
+{
+    a->recording=false;
+    toast(xyx_finish()?"CLIP SAVED":"VIDEO ERROR");
+    a->last_frame=a->now;
+}
+
+static void play_movie(void)
+{
+    int fd=io->f_open(a->path,1);
+    if (fd>=0 && xyx_movie(fd)) { a->movie=true; return; }
+    if (fd>=0) io->f_close(fd);
+    toast("VIDEO ERROR");
+}
+
+static void edit_owner(unsigned key)
+{
+    static const char chars[]=" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-'";
+    if (key==XYX_EV_OK || key==XYX_EV_BACK) {
+        if (key==XYX_EV_OK) { fc_state_set_owner_name(&a->st,a->owner); a->dirty=true; }
+        a->owner_edit=false;
+    } else if (key==XYX_EV_LEFT || key==XYX_EV_RIGHT)
+        a->cursor=cycle(a->cursor,12,key==XYX_EV_LEFT);
+    else {
+        char *c=&a->owner[a->cursor];
+        const char *p=memchr(chars,*c,sizeof chars-1);
+        *c=chars[cycle(p?(unsigned)(p-chars):0,sizeof chars-1,key==XYX_EV_DOWN)];
+    }
+}
+
+static void settings_input(unsigned key)
+{
+    if (!a->unlocked) {
+        if (key==XYX_EV_RIGHT && arcade_allowed()) enter(ARCADE);
+        return;
+    }
+    if (key==XYX_EV_UP || key==XYX_EV_DOWN) { a->row=cycle(a->row,6,key==XYX_EV_UP); return; }
+    switch (a->row) {
+    case 0:
+        memset(a->owner,' ',12);
+        for (int i=0;i<12 && a->st.owner_name[i];i++) a->owner[i]=a->st.owner_name[i];
+        a->owner_edit=true;
+        a->cursor=0;
+        return;
+    case 1: fc_settings_cycle_photo_res(&a->st); break;
+    case 2: fc_settings_cycle_sound(&a->st); break;
+    case 3: fc_settings_cycle_game_policy(&a->st); break;
+    case 4:
+        a->st.camera_mode=film()?FC_MODE_POINT_AND_SHOOT:FC_MODE_FILM_ROLL;
+        if (film()) fc_state_reset_film_roll(&a->st);
+        break;
+    case 5:
+        if (arcade_allowed()) enter(ARCADE);
+        else toast("GAMES OFF");
+        return;
+    }
+    a->dirty=true;
+}
+
+static void tools_input(unsigned key)
+{
+    if (key==XYX_EV_UP || key==XYX_EV_DOWN) { a->tool=cycle(a->tool,6,key==XYX_EV_UP); return; }
+    bool prev=key==XYX_EV_LEFT;
+    switch (a->tool) {
+    case 0: a->st.creative_look=cycle(a->st.creative_look,FC_LOOK_COUNT,prev); a->dirty=true; break;
+    case 1: a->st.photo_frame=cycle(a->st.photo_frame,FC_FRAME_COUNT,prev); a->dirty=true; break;
+    case 2:
+        a->selfie=!a->selfie; a->stop=false;
+        if (a->selfie && !a->hw.lens) { enter(SHOOT); xyx_flip(); return; }
+        break;
+    case 3:
+        a->stop=!a->stop; a->selfie=false;
+        a->motion=(fc_stopmotion_t){0,true};
+        break;
+    case 4: case 5:
+        a->stop=a->selfie=false;
+        if (a->tool==5 && key!=XYX_EV_OK) { a->lab=cycle(a->lab,3,prev); return; }
+        enter(a->tool==4?DEX:LAB);
+        return;
+    }
+    if (key==XYX_EV_OK) enter(SHOOT);
+}
+
+static void select_grid(unsigned key)
+{
+    bool dex=a->screen==DEX;
+    unsigned *pos=dex?&a->focus:&a->home;
+    if (key==XYX_EV_LEFT || key==XYX_EV_RIGHT)
+        *pos=*pos/3*3+cycle(*pos%3,3,key==XYX_EV_LEFT);
+    else if (key==XYX_EV_UP || key==XYX_EV_DOWN) *pos=(*pos+3)%6;
+    else if (key==XYX_EV_OK) {
+        if (!dex) enter(*pos);
+        else if (*pos==5) {
+            a->pack=cycle(a->pack,a->quests.count,false);
+            a->st.active_pack_idx=a->pack;
+            a->dirty=true;
+            load_pack();
+        } else {
+            a->target=*pos;
+            a->st.active_target_idx=*pos;
+            a->hunt=true;
+            enter(caught(*pos)?REVIEW:SHOOT);
+        }
+    }
+}
+
+static void input(unsigned key)
+{
+    bool ok=key==XYX_EV_OK, left=key==XYX_EV_LEFT, right=key==XYX_EV_RIGHT;
+    bool up=key==XYX_EV_UP, down=key==XYX_EV_DOWN;
+    if (key==XYX_EV_POWER_OFF) { a->quit=true; return; }
+    if (!ok && !up && !down && !left && !right && key!=XYX_EV_BACK) return;
+    a->drawing=true;
+    a->toast=NULL;
+    if (a->owner_edit) { edit_owner(key); return; }
+    if (a->movie) {
+        if (ok) xyx_movie_toggle();
+        if (key==XYX_EV_BACK) { xyx_movie_stop(); a->movie=false; }
+        return;
+    }
+    if (key==XYX_EV_BACK) {
+        if (a->pending || a->timer.seconds_left) { a->pending=false; a->timer=(fc_selfie_timer_t){0}; return; }
+        if (a->recording) { end_clip(); return; }
+        if (a->screen==HOME) { a->quit=true; return; }
+        if (a->screen==TOOLS) enter(SHOOT);
+        else if (a->screen==REVIEW || (a->screen==SHOOT && a->hunt)) enter(DEX);
+        else if (a->screen==LAB) enter(TOOLS);
+        else enter(HOME);
+        return;
+    }
+    if (a->pending || a->timer.seconds_left) return;
+    switch (a->screen) {
+    case HOME: case DEX: select_grid(key); break;
+    case VIDEO:
+        if (ok && a->recording) end_clip();
+        else if (ok) {
+            if (a->ready && a->hw.sd==4 && xyx_record(io)) {
+                a->recording=true;
+                a->started=a->now;
+            } else toast("VIDEO ERROR");
+        } else if (left && !a->recording) xyx_flip();
+        break;
+    case SHOOT:
+        if (ok) shutter();
+        else if (a->hunt) {
+            if (left) {
+                a->st.hud_enabled=a->overlay=!a->overlay;
+                a->dirty=true;
+            } else if (right) { a->peek=true; a->peek_at=a->now; }
+            else {
+                a->peek=false;
+                a->target=cycle(a->target,5,up);
+                a->st.active_target_idx=a->target;
+                a->dirty=true;
+            }
+        } else if (right) enter(TOOLS);
+        else if (a->stop) {
+            if (left && fc_stopmotion_undo(&a->motion)) {
+                a->motion.ghost_enabled=false;
+                toast("COUNT BACK");
+            } else if (up || down) fc_stopmotion_toggle_ghost(&a->motion);
+        } else if (left) xyx_flip();
+        else if (up) enter(ALBUM);
+        else if (down) enter(VIDEO);
+        break;
+    case TOOLS: tools_input(key); break;
+    case REVIEW:
+        if (ok) enter(SHOOT);
+        else if (up && a->media_ok) toggle_heart();
+        break;
+    case ALBUM:
+        if (a->count<1) break;
+        if (left || right) media(1+cycle(a->item-1,a->count,left));
+        else if (a->media_ok && (up || (ok && a->media_type==4))) toggle_heart();
+        else if (ok && a->media_ok) play_movie();
+        break;
+    case MUSIC:
+        if (a->tracks<=0) break;
+        if (ok) {
+            if (a->song_fd<0) song_start();
+            else xyx_song_toggle();
+        } else if (left || right) {
+            a->track=cycle(a->track,a->tracks,left);
+            song_start();
+        } else {
+            if (up && a->volume<5) a->volume++;
+            if (down && a->volume) a->volume--;
+            if (a->song_fd>=0) xyx_volume(a->volume);
+        }
+        break;
+    case SETTINGS: settings_input(key); break;
+    case LAB:
+        if (ok) shutter();
+        else if (left || right) {
+            a->lab=cycle(a->lab,3,left);
+            a->stage=0;
+            lab_target();
+        } else {
+            a->lighting=up?FC_LIGHT_DAYLIGHT:FC_LIGHT_INDOOR;
+            toast(up?"DAYLIGHT":"INDOOR");
+            lab_target();
+        }
+        break;
+    case ARCADE:
+        if (ok && arcade_allowed()) { io->stock_games[a->arcade](); a->quit=true; }
+        else if (up || down) a->arcade=cycle(a->arcade,4,up);
+        break;
+    }
+}
+
+static void step(unsigned key,uint32_t now)
+{
+    a->now=now;
+    bool pressed=key>=XYX_EV_OK && key<=XYX_EV_POWER_OFF;
+    if (a->peek && now-a->peek_at>=2000) a->peek=false;
+    if (a->toast && now-a->toast_at>=1500) { a->toast=NULL; a->drawing=true; }
+    if (pressed || now-a->last_poll>=((a->screen==SETTINGS || a->screen==HOME)?50u:500u)) {
+        a->last_poll=now;
+        xyx_status_t st=xyx_status();
+        if (st.sd!=a->hw.sd || st.battery!=a->hw.battery || st.usb!=a->hw.usb)
+            a->drawing=true;
+        a->hw=st;
+        if (!st.shutter) a->wait_release=false;
+        if ((a->screen==SETTINGS || a->screen==HOME) && !a->unlocked) {
+            unsigned before=a->gate.progress_pct;
+            bool held=st.shutter && !a->wait_release;
+            if (fc_gatekeeper_update(&a->gate,held?FC_KEY_SHUTTER:0,true,now)) {
+                enter(SETTINGS);
+                a->unlocked=true;
+                key=0;
+            }
+            if (before!=a->gate.progress_pct) a->drawing=true;
+        }
+    }
+    if (a->screen==HOME && key==XYX_EV_OK && a->hw.shutter) {
+        a->hold=true;
+        key=0;
+    }
+    if (a->hold && !a->hw.shutter) {
+        if (a->screen==HOME && !pressed) key=XYX_EV_OK;
+        a->hold=false;
+    }
+    if (a->screen==MUSIC && a->dimmed && pressed && key!=XYX_EV_POWER_OFF) key=0;
+    if (key) input(key);
+    if (a->quit) return;
+    if (a->recording && (!xyx_recording() || a->hw.sd!=4 || now-a->started>=600000)) end_clip();
+    if (a->movie && xyx_movie_state()==IDLE) {
+        xyx_movie_stop();
+        a->movie=false;
+        a->drawing=true;
+    }
+    if (a->screen==MUSIC) {
+        if (a->song_fd>=0 && (xyx_song_state()==IDLE ||
+            (xyx_song_state()==PLAYING && !xyx_song_pump()))) {
+            song_stop();
+            if (++a->track<a->tracks) song_start();
+            else a->track=0;
+            a->drawing=true;
+        }
+        bool dim=fc_music_dimmer_update(&a->dimmer,a->song_fd>=0 && xyx_song_state()==PLAYING,pressed,now);
+        if (dim!=a->dimmed) { a->drawing=true; a->dimmed=dim; }
+    }
+    if (fc_selfie_timer_update(&a->timer,a->selfie,false,now)) {
+        fc_sharp_gate_begin(&a->sharp,now,5,60,160,0);
+        a->pending=true;
+    }
+    if (live(a->screen)) finder();
+    else draw();
+    if (fc_sleep_timer_update(&a->sleep,pressed,a->recording || a->movie,
+        a->song_fd>=0 && xyx_song_state()==PLAYING,now)==FC_SLEEPING) a->quit=true;
+}
+
+void fc_app_main(const fc_xyx_svc_t *svc)
+{
+    if (!svc || svc->magic!=FC_XYX_SVC_MAGIC || !svc->version || svc->version>FC_XYX_SVC_VER) return;
+    io=svc;
+    a=io->malloc_aligned(sizeof *a,64);
+    if (!a) return;
+    memset(a,0,sizeof *a);
+    a->screen=HOME;
+    a->hw=xyx_status();
+    io->pause_cam();
+    io->disp_en(1);
+    load();
+    a->now=io->now_ms();
+    fc_sleep_timer_init(&a->sleep,a->now);
+    a->home=svc->version>=3 && a->hw.menu<=MUSIC?a->hw.menu:SHOOT;
+    enter(svc->version>=3?a->home:HOME);
+    void *queue=io->msg_queue_ptr();
+    bool power=false;
+    while (!a->quit && queue) {
+        uint8_t err=0;
+        unsigned key=io->msg_recv(queue,&err)&255u;
+        if (err) key=0;
+        power=key==XYX_EV_POWER_OFF;
+        step(key,io->now_ms());
+        if (!a->quit && !a->movie && !a->recording && a->song_fd<0) io->sleep_ms(1);
+    }
+    leave();
+    power=power || a->sleep.state==FC_SLEEPING;
+    io->free_mem(a);
+    a=NULL;
+    if (power) io->mode_request(XYX_MODE_POWEROFF,0);
 }

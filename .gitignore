@@ -2,6 +2,9 @@
 firmware/dumps/
 firmware/loader-backups/
 *.bin
+*.BIN
+*.YCA
+*.NVF
 !tests/fixtures/*.bin
 
 # Build outputs
