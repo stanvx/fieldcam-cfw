@@ -1,5 +1,5 @@
 /*
- * FieldCam CFW — Linker Script for Self-Relocating EXPLORER.BIN (OR1K-LE)
+ * FieldCam CFW — Linker Script for Self-Relocating ARCADE.BIN (OR1K-LE)
  * Linked at 0 with --emit-relocs (-q); packed by tools/fw/mkexplorer.py.
  */
 ENTRY(_start)

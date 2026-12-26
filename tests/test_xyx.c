@@ -5,16 +5,20 @@
 #include "../firmware/xyx4m/explorer_app.c"
 
 static app_t app;
-static xyx_status_t hw={4,0,4,0,SHOOT,false};
+static xyx_status_t hw={4,0,4,0,false};
 static uint8_t pixels[XYX_FB_TOTAL_SIZE];
 static xyx_frame_t frame={.y=pixels,.vu=pixels+XYX_FB_Y_SIZE};
-static bool preview, acquired, fail_write, malformed, ended, no_frame;
-static unsigned serial, audio, movie, clips, width, games, sound, level;
+static bool preview, acquired, fail_write, malformed, no_frame;
+static unsigned reads, decodes;
+static unsigned serial, movie, clips, width, sound;
 static yuv_t scene={108,131,122};
 static FILE *files[10];
+static char **samples;
+static unsigned sample_count;
 static int open_file(const char *name,int mode)
 {
     assert(!acquired);
+    reads++;
     assert(mode==1 || !strncmp(name,"EXPLORER/",9));
     if (mode!=1 && fail_write && !strcmp(name,"EXPLORER/DEX.BIN")) return -1;
     for (int i=0;i<10;i++) if (!files[i]) {
@@ -38,16 +42,18 @@ static int seek_file(int fd,uint32_t off,uint32_t whence) { return fseek(files[f
 static void cache(void *p,uint32_t length) { assert(p && length<=sizeof pixels); }
 static void nothing(void) {}
 static void *alloc_mem(uint32_t n,uint32_t align) { assert(align==64); return malloc(n); }
-static void game(void) { games++; }
+static uint8_t classics_open;
 static uint8_t *fb(uint32_t copy) { assert(!preview && !copy); return pixels; }
 static const fc_xyx_svc_t service={
-    .magic=FC_XYX_SVC_MAGIC,.version=3,.f_open=open_file,.f_close=close_file,
+    .magic=FC_XYX_SVC_MAGIC,.version=FC_XYX_SVC_VER,.f_open=open_file,.f_close=close_file,
     .f_size=file_size,.f_read=read_data,.f_write=write_data,.f_seek=seek_file,
     .dcache_wb=cache,.dcache_inval=cache,.malloc_aligned=alloc_mem,
-    .free_mem=free,.get_fb=fb,.present=nothing,.stock_games={game,game,game,game}
+    .free_mem=free,.get_fb=fb,.present=nothing,.classics_open=&classics_open
 };
 static uint32_t calendar;
+static uint8_t game_slot;
 uint32_t xyx_calendar_seconds(void) { return calendar; }
+uint8_t xyx_game_slot(void) { return game_slot; }
 xyx_status_t xyx_status(void) { return hw; }
 void xyx_preview(bool on) { assert(preview!=on); preview=on; }
 xyx_frame_t *xyx_acquire(void)
@@ -69,12 +75,14 @@ bool xyx_photo(const fc_xyx_svc_t *s,unsigned w,unsigned h,char path[20])
     snprintf(path,20,"PHOTO/PHO%05u.JPG",++serial%100000);
     FILE *out=fopen(path,"wb");
     assert(out);
-    FILE *source=fopen(malformed?"wrong.jpg":w==640?"native.jpg":"enlarged.jpg","rb");
+    bool board_sample=!malformed && w==640 && sample_count;
+    FILE *source=fopen(board_sample?samples[(serial-1)%sample_count]:
+                       malformed?"wrong.jpg":w==640?"native.jpg":"enlarged.jpg","rb");
     assert(source);
     int ch;
     while ((ch=fgetc(source))!=EOF) assert(fputc(ch,out)==ch);
     fclose(source);
-    for (int i=0;i<4096;i++) assert(fputc(0,out)==0);
+    if (!board_sample) for (int i=0;i<4096;i++) assert(fputc(0,out)==0);
     fclose(out);
     return true;
 }
@@ -85,7 +93,7 @@ const char *xyx_item(int idx,int *type)
     *type=idx==2?4:3;
     return idx==2?"PHOTO/PHO00001.JPG":"VIDEO/MOV00000.AVI";
 }
-bool xyx_decode(int fd,uint8_t *data) { assert(files[fd]); memset(data,128,sizeof pixels); return true; }
+bool xyx_decode(int fd,uint8_t *data) { assert(files[fd]); decodes++; memset(data,128,sizeof pixels); return true; }
 bool xyx_record(const fc_xyx_svc_t *s) { assert(s==io); clips++; return true; }
 bool xyx_recording(void) { return clips!=0; }
 bool xyx_finish(void) { assert(clips==1); clips--; return true; }
@@ -94,14 +102,6 @@ bool xyx_movie(int fd) { movie_fd=fd; movie=PLAYING; return true; }
 int xyx_movie_state(void) { return movie; }
 void xyx_movie_toggle(void) { movie=movie==PLAYING?PAUSED:PLAYING; }
 void xyx_movie_stop(void) { movie=IDLE; close_file(movie_fd); }
-int xyx_tracks(char *p) { memcpy(p,"A.MP3",6); memcpy(p+129,"B.MP3",6); return 2; }
-bool xyx_song(int fd,unsigned vol) { assert(files[fd]); level=vol; audio=PLAYING; return true; }
-void xyx_volume(unsigned vol) { level=vol; }
-int xyx_song_state(void) { return audio; }
-bool xyx_song_pump(void) { return !ended; }
-void xyx_song_toggle(void) { audio=audio==PLAYING?PAUSED:PLAYING; }
-void xyx_song_stop(void) { audio=IDLE; }
-void xyx_music_exit(void) { assert(!audio); }
 
 static void snapshot(const char *name)
 {
@@ -114,18 +114,21 @@ static void wait_ms(unsigned amt) { step(0,a->now+amt); }
 static void ok(void) { press(XYX_EV_OK); }
 static void back(void) { press(XYX_EV_BACK); }
 static void snap(void) { ok(); wait_ms(170); wait_ms(10); }
-static void init(void)
+static void open_tile(unsigned entry)
 {
+    if (preview) xyx_preview(false); /* Power cycle */
     memset(&app,0,sizeof app);
     io=&service;
     a=&app;
-    a->screen=HOME;
+    a->screen=SETTINGS;
+    a->entry=entry;
     a->hw=hw;
     load();
     fc_sleep_timer_init(&a->sleep,0);
-    enter(HOME);
+    enter(entry);
     wait_ms(60);
 }
+static void init(void) { open_tile(DEX); }
 static uint32_t ticks;
 static int events;
 static unsigned expected_screen;
@@ -150,17 +153,18 @@ static void test_launch(void)
     svc.pause_cam=nothing;
     svc.disp_en=display;
     svc.mode_request=power_off;
-    for (int version=1;version<=3;version++) {
-        svc.version=version;
-        for (unsigned i=0;i<6;i++) {
-            hw.menu=i;
-            events=0;
-            expected_screen=version==3?i:HOME;
-            fc_app_main(&svc);
-            assert(!a && !preview && events==2);
-        }
+    static const unsigned expected[]={DEX,LAB,SHOOT,SETTINGS,SETTINGS,SETTINGS,SETTINGS,SETTINGS};
+    for (game_slot=0;game_slot<TILE_COUNT;game_slot++) {
+        events=0;
+        expected_screen=expected[game_slot];
+        fc_app_main(&svc);
+        assert(!a && !preview && events==2);
     }
-    hw.menu=SHOOT;
+    game_slot=0;
+    svc.version--;
+    events=0;
+    fc_app_main(&svc);
+    assert(!events);
     fieldcam_state_t old;
     fc_state_init_default(&old);
     old.photo_res=FC_RES_UPSCALE_5M;
@@ -184,24 +188,33 @@ static void test_launch(void)
     assert(a->st.photo_ref[0][0]==1 && !a->st.week && !a->st.week_stars);
     for (int i=1;i<87;i++) assert(!memcmp(a->st.photo_ref[i],"\xa0\x86\x01",3));
     assert(!a->st.photo_ref[87][0] && !remove("EXPLORER/STATE.BAK"));
-    puts("PASS  App launch and exit for all six menu positions on service versions 1, 2 and 3");
+    init();
+    assert(a->st.game_policy==FC_GAMES_OPEN);
+    puts("PASS  Each Games tile opens its own screen, original games start unlocked");
 }
 
 static void test_shoot(void)
 {
+    calendar=851126400u;
     init();
     assert(!strcmp(a->st.owner_name,"SAM") && !a->st.photo_res);
-    if (getenv("FIELDCAM_OWNER")) {
-        fc_state_set_owner_name(&a->st,getenv("FIELDCAM_OWNER"));
-        a->drawing=true;
-        draw();
-    }
-    snapshot("home.nv21");
-    ok();
+    assert(weekly()); snapshot("first-week.nv21");
+    unsigned initial=reads;
+    press(XYX_EV_RIGHT); press(XYX_EV_LEFT);
+    assert(reads==initial);
+    back(); assert(a->quit);
+    calendar=0;
+    open_tile(SHOOT);
     assert(a->screen==SHOOT && !a->hunt && pixels[36*320+12]==scene.y);
     snapshot("shoot.nv21");
     snap();
     assert(!jpeg_ok("truncated.jpg",640,480));
+    assert(!jpeg_ok("missing-eoi.jpg",640,480));
+    assert(!jpeg_ok("unaligned.jpg",640,480));
+    assert(jpeg_ok("sector.jpg",640,480));
+    assert(jpeg_ok("boundary.jpg",640,480));
+    for (unsigned i=0;i<sample_count;i++) assert(jpeg_ok(samples[i],640,480));
+    if (sample_count) printf("PASS  %u camera JPEGs accepted with their original sector tails\n",sample_count);
     assert(serial==1 && width==640 && !fc_state_dex_caught_count(&a->st));
     press(XYX_EV_LEFT); assert(hw.lens);
     press(XYX_EV_RIGHT);
@@ -245,8 +258,13 @@ static void test_shoot(void)
 }
 static void test_dex(void)
 {
-    enter(DEX); draw();
-    assert(!a->week && a->quests.count==28 && !strcmp(clue(0)->word,"LEAF"));
+    /* Still holding OK from the carousel must not open the first clue. */
+    hw.shutter=true;
+    init(); a->ok_down=true; a->last_ok=a->now;
+    for (int i=0;i<8;i++) { wait_ms(140); ok(); assert(a->screen==DEX && !a->hunt); }
+    hw.shutter=false; wait_ms(500);
+    assert(a->screen==DEX);
+    assert(!a->week && quests.count==28 && !strcmp(clue(0)->word,"LEAF"));
     snapshot("dex.nv21");
     press(XYX_EV_LEFT); press(XYX_EV_DOWN); ok();
     assert(a->browsing);
@@ -280,15 +298,18 @@ static void test_dex(void)
     assert(fc_state_dex_caught_count(&a->st)==5);
     back(); assert(a->screen==DEX && a->focus==4);
     ok(); assert(a->screen==REVIEW && a->media_ok); ok(); assert(a->hunt);
-    back(); back();
-    assert(!a->hunt);
+    back(); assert(!a->hunt || a->screen==DEX); back(); assert(a->quit);
     assert(!rename("EXPLORER/QUESTS.BIN","EXPLORER/OLD.BIN"));
-    enter(DEX); assert(a->screen==HOME && !strcmp(a->toast,"PACK ERROR"));
+    init(); assert(a->screen==DEX && caught(4)); back();
+    FILE *bad=fopen("EXPLORER/QUESTS.BIN","wb");
+    assert(bad && fputc(0,bad)==0 && !fclose(bad));
+    init(); assert(a->screen==DEX && caught(4)); back();
+    assert(!remove("EXPLORER/QUESTS.BIN"));
     assert(!rename("EXPLORER/OLD.BIN","EXPLORER/QUESTS.BIN"));
-    enter(SHOOT);
+    open_tile(SHOOT);
     assert(!a->hunt);
-    no_frame=true; wait_ms(2100); assert(a->screen==HOME && !preview); no_frame=false;
-    init(); enter(DEX); assert(caught(4));
+    no_frame=true; wait_ms(2100); assert(a->quit); leave(); assert(!preview); no_frame=false;
+    init(); assert(caught(4));
     a->card[4][0]=0;
     a->target=4; a->hunt=true; enter(SHOOT); press(XYX_EV_RIGHT);
     assert(pixels[94*320+96]==COL_CREAM.y);
@@ -299,7 +320,7 @@ static void test_week(void)
 {
     const uint32_t monday=851126400u; /* 2026-12-21, local */
     calendar=monday;
-    enter(DEX); draw();
+    init();
     assert(weekly() && a->week==1408 && !strcmp(clue(0)->word,"SWING"));
     snapshot("week.nv21");
     bool seen[FC_PHOTO_LINKS+1]={false};
@@ -307,8 +328,8 @@ static void test_week(void)
         make_week(1408+week);
         unsigned easy=0;
         for (int j=0;j<5;j++) {
-            for (unsigned k=0;k<DEX_PAGES;k++) if (a->quests.pack[k].clue[j].id==clue(j)->id) {
-                const char *name=a->quests.pack[k].name;
+            for (unsigned k=0;k<DEX_PAGES;k++) if (quests.pack[k].clue[j].id==clue(j)->id) {
+                const char *name=quests.pack[k].name;
                 easy+=!strncmp(name,"BACKYARD",8) || !strncmp(name,"INDOOR",6) ||
                       !strncmp(name,"KITCHEN",7) || !strncmp(name,"LIVING",6) ||
                       !strncmp(name,"TOYS",4) || !strncmp(name,"SHAPES",6);
@@ -320,7 +341,7 @@ static void test_week(void)
     }
     make_week(1408);
     for (int i=0;i<24;i++) for (int j=0;j<5;j++)
-        assert(seen[a->quests.pack[i].clue[j].id]);
+        assert(seen[quests.pack[i].clue[j].id]);
     press(XYX_EV_LEFT); press(XYX_EV_DOWN); ok();
     assert(a->browsing && !a->pack);
     press(XYX_EV_LEFT); assert(weekly());
@@ -330,7 +351,7 @@ static void test_week(void)
     snapshot("choose.nv21");
     ok(); ok(); snap(); /* SWING through the free browser also counts this week. */
     assert(caught(0) && a->st.week_stars==1);
-    back(); back(); assert(weekly() && caught(0)); back(); init(); enter(DEX);
+    back(); back(); assert(weekly() && caught(0)); back(); init();
     assert(weekly() && caught(0));
     ok(); assert(a->screen==REVIEW && a->media_ok);
     ok(); press(XYX_EV_DOWN);
@@ -341,9 +362,17 @@ static void test_week(void)
         if (j<4) press(XYX_EV_DOWN);
     }
     assert(!strcmp(a->toast,"5 STARS!") && a->st.week_stars==31);
-    back(); snapshot("complete.nv21"); back();
+    back(); snapshot("complete.nv21");
+    unsigned before=decodes;
+    for (unsigned i=0;i<5;i++) {
+        wait_ms(100);
+        assert(a->cache.thumbs[i][0] && decodes==before+i+1);
+    }
+    wait_ms(100);
+    assert(decodes==before+5 && pixels[54*320+52]==128);
+    back();
     calendar=monday+604799;
-    init(); enter(DEX); assert(weekly() && caught(1));
+    init(); assert(weekly() && caught(1));
     press(XYX_EV_RIGHT); ok();
     assert(a->screen==REVIEW && a->media_ok);
     back();
@@ -368,7 +397,7 @@ static void test_week(void)
 
 static void test_full_collection(void)
 {
-    init(); enter(DEX);
+    init();
     a->focus=5; ok();
     for (unsigned n=a->pack;n>0;n--) press(XYX_EV_LEFT);
     ok();
@@ -385,7 +414,7 @@ static void test_full_collection(void)
     }
     assert(fc_state_dex_caught_count(&a->st)==120);
     snapshot("full.nv21");
-    back(); init(); enter(DEX);
+    back(); init();
     assert(a->pack==23 && !strcmp(clue(3)->word,"ZIGZAG"));
     unsigned first=serial-119;
     for (int page=23;page>=0;page--) {
@@ -404,7 +433,7 @@ static void test_full_collection(void)
 
 static void test_media(void)
 {
-    enter(ALBUM); draw();
+    open_tile(SHOOT); press(XYX_EV_UP); assert(a->screen==ALBUM);
     assert(a->media_ok && heart_offset()<0);
     ok(); assert(heart_offset()==0);
     snapshot("album.nv21");
@@ -413,22 +442,18 @@ static void test_media(void)
     press(XYX_EV_LEFT); assert(a->media_type!=4);
     press(XYX_EV_UP); assert(heart_offset()>=0);
     ok(); assert(movie==PLAYING); ok(); assert(movie==PAUSED); ok(); back(); assert(!movie);
-    back(); enter(VIDEO); wait_ms(60); ok(); assert(a->recording && clips==1);
+    back(); assert(a->screen==SHOOT); press(XYX_EV_DOWN); assert(a->screen==VIDEO);
+    wait_ms(60); ok(); assert(a->recording && clips==1);
     wait_ms(500); snapshot("record.nv21"); back(); assert(!clips && !a->recording);
-    back(); enter(MUSIC); ok(); assert(audio==PLAYING);
-    press(XYX_EV_UP); assert(level==4); press(XYX_EV_DOWN); assert(level==3);
-    wait_ms(10001); assert(a->dimmed);
-    ok(); assert(!a->dimmed && audio==PLAYING);
-    ok(); assert(audio==PAUSED);
-    press(XYX_EV_RIGHT); assert(a->track==1 && audio==PLAYING);
-    snapshot("music.nv21");
-    press(XYX_EV_LEFT); ended=true; wait_ms(10); assert(a->track==1);
-    wait_ms(10); assert(!audio); ended=false; back();
-    puts("PASS  Mixed Album, persistent favourite add/remove, movie controls, record stop, player and dim");
+    back(); assert(a->screen==SHOOT); back(); assert(a->quit); leave();
+    puts("PASS  Mixed Album, persistent favourite add/remove, movie controls, record stop");
 }
 static void test_parent(void)
 {
-    enter(SETTINGS); wait_ms(60); hw.shutter=true; ok();
+    open_tile(SHOOT); press(XYX_EV_RIGHT); press(XYX_EV_UP); snapshot("tools.nv21");
+    ok(); assert(a->screen==SETTINGS && !a->unlocked);
+    wait_ms(60); snapshot("locked.nv21");
+    hw.shutter=true; ok();
     wait_ms(2999); assert(!a->unlocked);
     hw.shutter=false; wait_ms(60); assert(!a->gate.holding);
     hw.shutter=true; wait_ms(60); wait_ms(3000); assert(a->unlocked);
@@ -436,28 +461,48 @@ static void test_parent(void)
     press(XYX_EV_DOWN); ok(); assert(a->st.photo_res==1);
     snapshot("settings.nv21");
     press(XYX_EV_DOWN); ok(); assert(a->st.sound_profile==FC_SOUND_SILENT);
-    press(XYX_EV_DOWN); ok(); assert(!arcade_allowed());
-    back(); assert(!a->unlocked); enter(ARCADE); assert(a->screen==HOME);
-    enter(SHOOT); wait_ms(60); snap(); assert(width==1280 && sound==FC_SOUND_SILENT);
-    back(); wait_ms(60); hw.shutter=true; ok(); wait_ms(3000); assert(a->unlocked);
-    hw.shutter=false; wait_ms(60); ok(); assert(arcade_allowed());
-    press(XYX_EV_DOWN); ok(); assert(film()); back();
-    enter(ALBUM); assert(a->screen==HOME);
-    a->st.film_roll_count=24; enter(SHOOT); wait_ms(60); unsigned n=serial; snap(); assert(serial==n);
-    back(); enter(ALBUM); assert(a->screen==ALBUM);
+    press(XYX_EV_DOWN); assert(a->st.game_policy==FC_GAMES_OPEN);
+    ok(); assert(a->st.game_policy==FC_GAMES_HIDDEN_HOLD);
+    back(); assert(a->screen==TOOLS && !a->unlocked && !a->dirty);
+    back(); wait_ms(60); snap(); assert(width==1280 && sound==FC_SOUND_SILENT);
+    /* A locked game asks for the hold, then opens the games until power-off. */
+    open_tile(SETTINGS);
+    assert(a->st.game_policy==FC_GAMES_HIDDEN_HOLD && !classics_open);
+    back(); assert(a->quit && !classics_open);
+    open_tile(SETTINGS);
+    wait_ms(60); hw.shutter=true; ok(); wait_ms(3000); assert(a->quit && classics_open);
+    hw.shutter=false; classics_open=0;
+    /* OFF has no shortcut. It opens the Games setting instead. */
+    a->st.game_policy=FC_GAMES_LOCKED_OFF; a->dirty=true; leave();
+    open_tile(SETTINGS);
+    wait_ms(60); hw.shutter=true; ok(); wait_ms(3000);
+    assert(a->unlocked && !a->quit && a->row==3 && !classics_open);
+    hw.shutter=false; wait_ms(60); ok(); assert(a->st.game_policy==FC_GAMES_OPEN);
+    press(XYX_EV_DOWN); ok(); assert(film());
+    back(); assert(a->quit); leave();
+    open_tile(SHOOT); assert(film());
+    press(XYX_EV_UP); assert(a->screen==SHOOT && !strcmp(a->toast,"ROLL LOCKED"));
+    a->st.film_roll_count=24; wait_ms(60); unsigned n=serial; snap(); assert(serial==n);
+    press(XYX_EV_UP); assert(a->screen==ALBUM); back();
     a->st.camera_mode=FC_MODE_POINT_AND_SHOOT;
-    enter(ARCADE); ok(); assert(games==1 && a->quit);
-    a->quit=false; enter(HOME);
-    enter(SETTINGS); press(XYX_EV_RIGHT); assert(a->screen==ARCADE);
-    back();
-    a->st.game_policy=FC_GAMES_HIDDEN_HOLD;
-    enter(SETTINGS); press(XYX_EV_RIGHT); assert(a->screen==SETTINGS && !a->unlocked);
-    back();
-    puts("PASS  Physical hold, cancellation, relock, size, sound, arcade policy and film limit");
+    for (unsigned stuck=0;stuck<2;stuck++) {
+        hw.shutter=stuck;
+        enter(SETTINGS);
+        press(XYX_EV_UP); press(XYX_EV_DOWN); wait_ms(4500);
+        press(XYX_EV_LEFT); press(XYX_EV_UP); ok();
+        assert(!a->unlocked);
+        press(XYX_EV_UP); press(XYX_EV_DOWN); press(XYX_EV_RIGHT); press(XYX_EV_UP); ok();
+        assert(!a->unlocked);
+        press(XYX_EV_UP); press(XYX_EV_DOWN); press(XYX_EV_LEFT); press(XYX_EV_UP); ok();
+        assert(a->unlocked && !a->owner_edit);
+        back(); assert(!a->unlocked && a->screen==TOOLS);
+    }
+    hw.shutter=false;
+    puts("PASS  Physical hold, stuck-key fallback, cancellation, relock, size, sound, games lock and film limit");
 }
 static void test_lab(void)
 {
-    enter(LAB); scene=(yuv_t){90,90,240};
+    leave(); open_tile(LAB); assert(a->screen==LAB); scene=(yuv_t){90,90,240};
     for (int i=0;i<18;i++) wait_ms(30);
     assert(a->meter.locked);
     snapshot("lab.nv21");
@@ -471,11 +516,16 @@ static void test_lab(void)
     scene=(yuv_t){210,20,152};
     for (int i=0;i<18;i++) wait_ms(30);
     snap(); assert(a->stage==0 && !strcmp(a->toast,"ORANGE"));
-    back(); back(); back();
+    back(); assert(a->quit);
     puts("PASS  Monster, sampled paint texture and two-colour Alchemy");
 }
-int main(void)
+int main(int argc,char **argv)
 {
+    samples=argv+1; sample_count=argc-1;
+    quests_t copy;
+    FILE *f=fopen("EXPLORER/QUESTS.BIN","rb");
+    assert(f && fread(&copy,1,sizeof copy,f)==sizeof copy && !memcmp(&copy,&quests,sizeof copy));
+    assert(fgetc(f)==EOF && !fclose(f));
     test_launch(); test_shoot(); test_dex(); test_week(); test_full_collection(); test_media(); test_parent(); test_lab();
     leave();
     for (int i=0;i<10;i++) assert(!files[i]);

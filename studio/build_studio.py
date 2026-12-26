@@ -26,6 +26,7 @@ def load_menu_icons(menu_dir: Path | None) -> dict[str, str]:
         "album": "album",
         "music": "music",
         "arcade": "arcade",
+        "colour": "../color_lab/monster_red",
         "settings": "settings",
     }
     for key, stem in file_map.items():
@@ -139,8 +140,8 @@ HTML_TEMPLATE = """<!doctype html>
       <button id="btnDown">Next (Down)</button>
       <button id="btnLeft">HUD (Left)</button>
       <button id="btnMenu">Menu (M)</button>
-      <button id="btnDex">Field Dex (B)</button>
-      <button id="btnParent">Hold 3s: Parent Settings</button>
+      <button id="btnBack">Back (B)</button>
+      <button id="btnParent">Hold 3s for Parents</button>
     </div>
   </div>
   <div class="panel">
@@ -228,6 +229,8 @@ const state = {
   packIdx: DATA.quests.length >= 24 ? -1 : 0,
   targetIdx: 0,
   menuSel: 0,
+  arcadeSel: 0,
+  inArcade: false,
   sdHasCards: true,
   caught: {}, // dexId -> { thumb }
   filmCount: 0,
@@ -375,7 +378,7 @@ function drawMenuTile(x, y, w, h, key, label, selected) {
 
 function render(now) {
   if (state.screen === 'BOOT' && now >= state.bootUntil) {
-    state.hunting = false; state.screen = 'MENU';
+    state.inArcade = state.hunting = false; state.screen = 'MENU';
   }
   ctx.clearRect(0, 0, 320, 240);
 
@@ -386,7 +389,7 @@ function render(now) {
     ctx.fillStyle = '#f8f5ec'; ctx.font = 'bold 24px system-ui, sans-serif'; ctx.textAlign = 'center';
     ctx.fillText(bootTitle(), 160, 114);
     ctx.fillStyle = '#f5c542'; ctx.font = 'bold 11px monospace';
-    ctx.fillText(`FIELD DEX • ${caughtCount()}/${totalDexItems()} DISCOVERED`, 160, 144);
+
   } else if (state.screen === 'VIEWFINDER') {
     drawSimulatedScene(now);
     const pack = activePack();
@@ -479,8 +482,8 @@ function render(now) {
         roundRect(x, y, 94, 92, 10);
         ctx.fillStyle = entry ? '#f8f5ec' : '#1d2536';
         ctx.fill();
-        ctx.lineWidth = entry ? 2.5 : 1.2;
-        ctx.strokeStyle = entry ? '#f5c542' : '#32405a';
+        ctx.lineWidth = i === state.targetIdx ? 4 : 1.2;
+        ctx.strokeStyle = (entry || i === state.targetIdx) ? '#f5c542' : '#32405a';
         ctx.stroke();
 
         if (entry && entry.thumb) {
@@ -508,21 +511,29 @@ function render(now) {
         ctx.fillText('Field Dex →', x + 47, y + 74);
       }
     }
-  } else if (state.screen === 'MENU') {
+  } else if (state.screen === 'MENU' || state.screen === 'ARCADE') {
+    const arcade = state.screen === 'ARCADE';
     ctx.fillStyle = '#141a26'; ctx.fillRect(0, 0, 320, 240);
     // Top status pill
     ctx.fillStyle = '#1e2738'; ctx.fillRect(0, 0, 320, 28);
     ctx.fillStyle = '#f8f5ec'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'left';
-    ctx.fillText(bootTitle(), 12, 18);
+    ctx.fillText(arcade ? 'ARCADE' : bootTitle(), 12, 18);
     ctx.fillStyle = '#f5c542'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'right';
-    ctx.fillText(`SD • DEX ${caughtCount()}/${totalDexItems()}`, 308, 18);
+    ctx.fillText(arcade ? `DEX ${caughtCount()}/${totalDexItems()}` : 'SD', 308, 18);
 
-    const tiles = [
-      { key: 'shoot', label: 'SHOOT' },
-      { key: 'video', label: 'VIDEO' },
-      { key: 'album', label: 'ALBUM' },
-      { key: 'settings', label: 'SETTINGS' },
+    const tiles = arcade ? [
       { key: 'quest', label: 'FIELD DEX' },
+      { key: 'colour', label: 'COLOUR' },
+      { key: 'arcade', label: 'CLASSICS' },
+      { key: 'shoot', label: 'STUDIO' },
+      { key: 'album', label: 'HEARTS' },
+      { key: 'music', label: 'PLAYER' },
+    ] : [
+      { key: 'shoot', label: 'CAMERA' },
+      { key: 'video', label: 'VIDEO' },
+      { key: 'album', label: 'GALLERY' },
+      { key: 'settings', label: 'SETTINGS' },
+      { key: 'arcade', label: 'ARCADE' },
       { key: 'music', label: 'MUSIC' },
     ];
     const cols = 3;
@@ -532,11 +543,11 @@ function render(now) {
     const startX = (320 - (cols * tw + (cols - 1) * gap)) / 2;
     tiles.forEach((t, i) => {
       const col = i % cols, row = Math.floor(i / cols);
-      drawMenuTile(startX + col * (tw + gap), 40 + row * (th + 10), tw, th, t.key, t.label, i === state.menuSel);
+      drawMenuTile(startX + col * (tw + gap), 40 + row * (th + 10), tw, th, t.key, t.label, i === (arcade ? state.arcadeSel : state.menuSel));
     });
-  } else if (['MUSIC','VIDEO','ALBUM'].includes(state.screen)) {
+  } else if (['MUSIC','VIDEO','ALBUM','SETTINGS','COLOUR','CLASSICS'].includes(state.screen)) {
     ctx.fillStyle = '#141a26'; ctx.fillRect(0,0,320,240);
-    drawMenuTile(114,70,92,84,state.screen.toLowerCase(),state.screen,true);
+    drawMenuTile(114,70,92,84,state.screen==='CLASSICS' ? 'arcade' : state.screen.toLowerCase(),state.screen,true);
   } else if (state.screen === 'PARENT') {
     ctx.fillStyle = '#171b28'; ctx.fillRect(0, 0, 320, 240);
     ctx.fillStyle = '#252c40'; ctx.fillRect(0, 0, 320, 30);
@@ -585,11 +596,19 @@ function captureThumbnail() {
 
 document.getElementById('btnShutter').onclick = () => {
   if (state.screen === 'MENU') {
-    state.hunting = state.menuSel === 4;
-    state.screen = ['VIEWFINDER', 'VIDEO', 'ALBUM', 'PARENT', 'DEX', 'MUSIC'][state.menuSel];
+    state.inArcade = state.menuSel === 4;
+    state.hunting = false;
+    state.arcadeSel = 0;
+    state.screen = ['VIEWFINDER', 'VIDEO', 'ALBUM', 'SETTINGS', 'ARCADE', 'MUSIC'][state.menuSel];
     return;
   }
-  if (state.screen !== 'VIEWFINDER') { state.screen = 'VIEWFINDER'; return; }
+  if (state.screen === 'ARCADE') {
+    state.hunting = state.arcadeSel === 0;
+    state.screen = ['DEX','COLOUR','CLASSICS','VIEWFINDER','ALBUM','MUSIC'][state.arcadeSel];
+    return;
+  }
+  if (state.screen === 'DEX') { state.screen = 'VIEWFINDER'; return; }
+  if (state.screen !== 'VIEWFINDER') return;
   beep(520, 0.06);
   if (!state.hunting && state.mode === 'FILM_ROLL') {
     if (state.filmCount < state.filmLimit) state.filmCount++;
@@ -605,21 +624,35 @@ document.getElementById('btnShutter').onclick = () => {
     if (!wasCaught) beep(784, 0.14);
   }
 };
-document.getElementById('btnPeek').onclick = () => { state.screen = 'VIEWFINDER'; state.peekUntil = performance.now() + 2000; beep(640, 0.05); };
-document.getElementById('btnUp').onclick = () => {
-  if (state.screen === 'MENU') { state.menuSel = (state.menuSel + 5) % 6; return; }
-  state.targetIdx = (state.targetIdx + 4) % 5;
+function move(dx, dy) {
+  if (state.screen === 'MENU' || state.screen === 'ARCADE') {
+    const key = state.screen === 'MENU' ? 'menuSel' : 'arcadeSel';
+    const index = state[key];
+    state[key] = dy ? (index + 3) % 6 : index - index % 3 + (index % 3 + dx + 3) % 3;
+  } else if (state.screen === 'DEX' || (state.hunting && dy)) {
+    state.targetIdx = (state.targetIdx + (dx || dy) + 5) % 5;
+  } else if (state.hunting && dx > 0) {
+    state.peekUntil = performance.now() + 2000; beep(640, 0.05);
+  } else if (state.hunting) state.hudEnabled = !state.hudEnabled;
+}
+document.getElementById('btnPeek').onclick = () => move(1, 0);
+document.getElementById('btnLeft').onclick = () => move(-1, 0);
+document.getElementById('btnUp').onclick = () => move(0, -1);
+document.getElementById('btnDown').onclick = () => move(0, 1);
+document.getElementById('btnMenu').onclick = () => {
+  state.inArcade = state.hunting = false;
+  state.screen = 'MENU';
 };
-document.getElementById('btnDown').onclick = () => {
-  if (state.screen === 'MENU') { state.menuSel = (state.menuSel + 1) % 6; return; }
-  state.targetIdx = (state.targetIdx + 1) % 5;
+document.getElementById('btnBack').onclick = () => {
+  if (state.hunting && state.screen === 'VIEWFINDER') state.screen = 'DEX';
+  else if (state.inArcade && state.screen !== 'ARCADE') {
+    state.hunting = false;
+    state.screen = 'ARCADE';
+  } else document.getElementById('btnMenu').click();
 };
-document.getElementById('btnLeft').onclick = () => { state.hudEnabled = !state.hudEnabled; };
-document.getElementById('btnMenu').onclick = () => { state.screen = state.screen === 'MENU' ? 'VIEWFINDER' : 'MENU'; };
-document.getElementById('btnDex').onclick = () => { state.hunting = true; state.screen = state.screen === 'DEX' ? 'VIEWFINDER' : 'DEX'; };
 
 const btnParent = document.getElementById('btnParent');
-btnParent.onmousedown = () => { state.holdStart = performance.now(); };
+btnParent.onmousedown = () => { if (state.inArcade) state.holdStart = performance.now(); };
 btnParent.onmouseup = btnParent.onmouseleave = () => { state.holdStart = 0; };
 
 document.getElementById('ownerInput').oninput = (e) => {
@@ -645,7 +678,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'ArrowDown') document.getElementById('btnDown').click();
   if (e.code === 'ArrowLeft') document.getElementById('btnLeft').click();
   if (e.key === 'm' || e.key === 'M') document.getElementById('btnMenu').click();
-  if (e.key === 'b' || e.key === 'B') document.getElementById('btnDex').click();
+  if (e.key === 'b' || e.key === 'B') document.getElementById('btnBack').click();
 });
 
 updateConfigPreview();

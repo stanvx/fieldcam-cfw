@@ -2,6 +2,7 @@
 from pathlib import Path
 from PIL import Image, ImageDraw
 import json
+import os
 import struct
 import shutil
 import subprocess
@@ -52,17 +53,32 @@ class DeviceUITest(unittest.TestCase):
                 (sd / name).touch()
             for name, scale in (("native", 1), ("enlarged", 2), ("wrong", 4)):
                 Image.new("RGB", (640*scale, 480*scale), (120, 87, 62)).save(sd / f"{name}.jpg")
-            (sd / "truncated.jpg").write_bytes((sd / "native.jpg").read_bytes()[:-2])
+            jpeg = (sd / "native.jpg").read_bytes()
+            (sd / "truncated.jpg").write_bytes(jpeg[:-2])
+            (sd / "unaligned.jpg").write_bytes(jpeg + b"junk")
+            tail = b"\xad" * (-len(jpeg) % 512)
+            (sd / "sector.jpg").write_bytes(jpeg + tail)
+            (sd / "missing-eoi.jpg").write_bytes(jpeg[:-2] + b"xx" + tail)
+            (sd / "boundary.jpg").write_bytes(jpeg[:-2] + b"\x11" * (len(tail)+1)
+                                              + jpeg[-2:] + b"\x77"*511)
             (sd / "EXPLORER/CONFIG.TXT").write_text("OWNER=SAM\nPHOTO_RES=5MP\n")
             shutil.copyfile(BUILD / "QUESTS.BIN", sd / "EXPLORER/QUESTS.BIN")
             subprocess.run([sys.executable, "tools/assets/pack_yuv_cards.py",
                             "--out-dir", sd / "CARDS"], cwd=ROOT, check=True)
             self.check_catalogue(sd)
-            subprocess.run([BUILD / "test_xyx"], cwd=sd, check=True)
+            samples = []
+            if source := os.getenv("FIELDCAM_SAMPLES"):
+                samples = sorted(Path(source).resolve().glob("*.JPG"))
+                self.assertTrue(samples)
+                for sample in samples:
+                    with Image.open(sample) as photo:
+                        photo.load()
+                        self.assertEqual(photo.size, (640, 480))
+            subprocess.run([BUILD / "test_xyx", *samples], cwd=sd, check=True)
             for file in sd.glob("*.nv21"):
                 self.assertEqual(file.stat().st_size, 115200)
                 shutil.copy(file, BUILD)
-            screens = "home shoot frame dex peek found album record music tools lab settings week choose complete".split()
+            screens = "week dex choose peek found complete lab shoot frame tools album record locked settings".split()
             grid = Image.new("RGB", (984, 1240), (76, 80, 90))
             for i, name in enumerate(screens):
                 data = (sd / f"{name}.nv21").read_bytes()

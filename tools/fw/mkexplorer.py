@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack a linked OR1K-LE ELF (linked at 0 with -q) into self-relocating EXPLORER.BIN."""
+"""Pack a linked OR1K-LE ELF (linked at 0 with -q) into self-relocating ARCADE.BIN."""
 from __future__ import annotations
 
 import struct
@@ -74,6 +74,8 @@ def pack_elf(elf_path: str, out_path: str) -> None:
         struct.pack("<II", (o & 0x01FFFFFF) | (t << 25) | (o & 0x80000000), v)
         for o, t, v in rel
     )
+    # Old loaders invalidate D-cache after FAT reads. Avoid a CPU-copied partial sector.
+    img.extend(bytes(-(len(img) + len(table) + 4) % 512))
     struct.pack_into("<6I", img, 8, len(img), len(rel), 0, len(img), bss_s, bss_e - bss_s)
 
     out_bytes = bytes(img) + table

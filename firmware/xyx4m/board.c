@@ -17,9 +17,12 @@ typedef char check_descriptor[offsetof(xyx_frame_t, stride) == 44 ? 1 : -1];
 /* Stock calendar tick at 0x31788 updates seconds since 2000-01-01 at calendar + 8. */
 uint32_t xyx_calendar_seconds(void) { return RAM(uint32_t,0x72ba4); }
 
+/* Selected index (TILE_*) in the native Mode 7 Games carousel (0x02072820). */
+uint8_t xyx_game_slot(void) { return RAM(uint8_t,0x72820); }
+
 xyx_status_t xyx_status(void)
 {
-    xyx_status_t st = { SYS(1), SYS(3), SYS(5), RAM(uint8_t,0x74ff4), SYS(96),
+    xyx_status_t st = { SYS(1), SYS(3), SYS(5), RAM(uint8_t,0x74ff4),
                         RAM(uint32_t,0x6c74c) <= 79u && RAM(uint8_t,0x727d1)==1 };
     int level = -1;
     if (!st.usb && FW(0x2540,int,int,unsigned,int *)((int8_t)SYS(14),0x20000003u,&level) >= 0
@@ -236,29 +239,3 @@ void xyx_movie_toggle(void)
 }
 void xyx_movie_stop(void) { CALL(0x3e0d4); }
 
-int xyx_tracks(char *names)
-{
-    if (FW(0x48b64,int,int,int,int)(64,2304,4096) != 0) return -1;
-    char **list = (char **)0x020721ccu;
-    char *old = *list;
-    *list = names;
-    int count = FW(0x12744,int,void)();
-    *list = old;
-    if (count < 0) xyx_music_exit();
-    return count;
-}
-bool xyx_song(int fd, unsigned volume)
-{
-    FW(0x49270,void,int,int)(fd,volume*20);
-    return xyx_song_state() == PLAYING;
-}
-void xyx_volume(unsigned volume) { SET(0x2ea44,volume*14); }
-int xyx_song_state(void) { return FW(0x490b8,int,void)(); }
-bool xyx_song_pump(void) { return FW(0x49230,int,void)() != 2; }
-void xyx_song_toggle(void)
-{
-    if (xyx_song_state() == PLAYING) CALL(0x4903c);
-    else CALL(0x48da8);
-}
-void xyx_song_stop(void) { CALL(0x49074); }
-void xyx_music_exit(void) { CALL(0x2ea18); CALL(0x48d04); }

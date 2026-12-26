@@ -102,6 +102,7 @@ def field_dex(catalog: Path, cards: Path) -> list[tuple[str, list[dict]]]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compile FieldCam quest packs")
+    parser.add_argument("--header-out", type=Path)
     parser.add_argument("--catalog", type=Path)
     parser.add_argument("--cards-dir", type=Path, default=Path("assets/cards"))
     parser.add_argument("--packs-dir", type=Path, required=True)
@@ -152,6 +153,18 @@ def main(argv: list[str] | None = None) -> int:
 
     args.bin_out.parent.mkdir(parents=True, exist_ok=True)
     args.bin_out.write_bytes(bytes(buf))
+    if args.header_out:
+        if not args.catalog or len(packs) != 28:
+            raise ValueError("The embedded Field Dex requires all 28 packs")
+        rows = []
+        for name, items in packs:
+            clues = []
+            for item in items:
+                rgb = bytes.fromhex(item["swatch"])
+                clues.append("{%d,%d,%d,%d,0,%s}" % (item["sprite_id"], *rgb, json.dumps(item["label"])))
+            rows.append("    {" + json.dumps(name) + ",{" + ",".join(clues) + "}}")
+        args.header_out.write_text('static const quests_t quests = {{87,81,83,84},2,28,{\n'
+                                   + ",\n".join(rows) + "\n}};\n")
     print(f"Compiled {len(packs)} quest packs -> {args.txt_out} & {args.bin_out} ({len(buf)} bytes)")
     return 0
 

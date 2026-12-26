@@ -252,10 +252,11 @@ static const char *color_bucket_name(fc_color_t c)
 }
 
 
-enum { DEX_PAGES=24, MAX_PACKS=28, TILE=6152, FAV_CAP=20000, TRACK_BYTES=129, GHOST=80*60 };
+enum { DEX_PAGES=24, MAX_PACKS=28, TILE=6152, THUMB=8+64*48*3/2, FAV_CAP=20000, GHOST=80*60 };
 typedef struct { uint16_t id; uint8_t r,g,b,pad; char word[10]; } clue_t;
 typedef struct { char name[12]; clue_t clue[5]; } pack_t;
 typedef struct { char magic[4]; uint16_t version, count; pack_t pack[MAX_PACKS]; } quests_t;
+#include "quests.h"
 typedef char pack_layout[sizeof(pack_t)==92 ? 1 : -1];
 
 static const char *const looks[] = {"NATURAL","SUNNY","COMIC","RETRO","NOIR","BLUEPRINT"};
@@ -267,28 +268,25 @@ static const fc_color_t recipes[][2] = {
     {FC_COL_RED,FC_COL_BRIGHT},{FC_COL_BLUE,FC_COL_RED}
 };
 static const char *const results[] = {"","ORANGE","GREEN","PINK","PURPLE"};
-static const char *const icons[] = {"SHOOT","VIDEO","ALBUM","SETTINGS","QUEST","MUSIC"};
-static const char *const labels[] = {"SHOOT","VIDEO","ALBUM","SETTINGS","FIELD DEX","MUSIC"};
 typedef struct {
     fieldcam_state_t st;
     xyx_status_t hw;
-    quests_t quests;
     pack_t weekly;
     unsigned week, before_browse;
     bool browsing;
-    unsigned screen, focus, home, tool, row, arcade, pack, target;
+    unsigned screen, entry, focus, tool, row, pack, target;
     bool hunt, overlay, drawing, quit, dirty, ready, recording, movie, owner_edit;
-    bool unlocked, wait_release, selfie, stop, pending, fav_error, dimmed, hold;
-    bool media_ok;
+    bool unlocked, wait_release, selfie, stop, pending, fav_error;
+    bool media_ok, ok_down;
+    unsigned unlock_step;
+    uint32_t unlock_start, last_ok;
     fc_sleep_timer_t sleep;
-    fc_music_dimmer_t dimmer;
     uint32_t now, started, peek_at, toast_at, last_frame, last_poll;
     const char *toast;
     bool peek;
     char owner[13], path[20];
-    int item, count, media_type, track, tracks, song_fd;
-    unsigned volume, cursor;
-    char *names;
+    int item, count, media_type;
+    unsigned cursor;
     fc_gatekeeper_t gate;
     fc_selfie_timer_t timer;
     fc_stopmotion_t motion;
@@ -298,7 +296,9 @@ typedef struct {
     fc_lighting_t lighting;
     unsigned lab, stage, streak, recipe;
     uint8_t poster[64*64*3/2], texture[64*64*3/2];
-    uint8_t card[5][TILE], icon[TILE], monster[9608], frame[28800];
+    uint8_t card[5][TILE], monster[9608];
+    union { uint8_t frame[28800], thumbs[5][THUMB]; } cache;
+    unsigned next_thumb;
     uint8_t ghost[GHOST], candidate[GHOST];
     bool frame_ready;
     char fav[FAV_CAP+1];
@@ -399,6 +399,7 @@ static void load(void)
                 a->st.dex_caught_bits[0]=(old & ~0x54u) | ((old & 4u)<<2) | ((old & 16u)>>2);
                 if (old & 64u) a->st.dex_caught_bits[255/8] |= 1u<<(255%8);
             } else fc_state_init_default(&a->st);
+            a->st.game_policy=FC_GAMES_OPEN; /* Original games stay open until a parent locks them. */
             unsigned n = read_file("EXPLORER/CONFIG.TXT",a->scratch,sizeof a->scratch-1);
             a->scratch[n]=0;
             if (n && !legacy) fc_state_apply_config_txt(&a->st,(char *)a->scratch);
@@ -415,31 +416,8 @@ static void load(void)
     if (a->st.film_roll_limit<6 || a->st.film_roll_limit>99) a->st.film_roll_limit = 24;
     fc_state_seal(&a->st);
     a->overlay = a->st.hud_enabled != 0;
-    a->volume = 3;
-    a->song_fd = -1;
     a->motion.ghost_enabled = true;
     a->wait_release = true;
-}
-
-static bool read_packs(void)
-{
-    quests_t *q = &a->quests;
-    unsigned n = read_file("EXPLORER/QUESTS.BIN",q,sizeof *q);
-    if (n < 8 || strncmp(q->magic,"WQST",4) || (q->version!=1 && q->version!=2) ||
-        (q->version==2 && q->count<DEX_PAGES) ||
-        !q->count || q->count>MAX_PACKS || n!=8+q->count*sizeof(pack_t)) return false;
-    bool seen[FC_PHOTO_LINKS+1]={false};
-    for (unsigned i=0; i<q->count; i++) for (unsigned j=0; j<5; j++) {
-        const clue_t *c = &q->pack[i].clue[j];
-        if (!c->id || c->id>FC_PHOTO_LINKS || !c->word[0] || c->word[9] ||
-            !q->pack[i].name[0] || q->pack[i].name[11]) return false;
-        if (q->version==2 && i<DEX_PAGES) {
-            if (seen[c->id]) return false;
-            seen[c->id]=true;
-        }
-        for (unsigned k=0; k<j; k++) if (q->pack[i].clue[k].id==c->id) return false;
-    }
-    return true;
 }
 
 /* Jan 1, 2000 was Saturday. An unset clock leaves the full library usable. */
@@ -447,7 +425,7 @@ static unsigned current_week(void)
 {
     const uint32_t jan_2024=757382400u;
     uint32_t seconds=xyx_calendar_seconds();
-    if (a->quests.version!=2 || seconds<jan_2024 || seconds==UINT32_MAX) return 0;
+    if (seconds<jan_2024 || seconds==UINT32_MAX) return 0;
     return (seconds/86400u+5)/7;
 }
 
@@ -458,11 +436,11 @@ static void make_week(unsigned week)
     /* Pair five habitats with at least two home-friendly clues. Seven visits all 24 pages. */
     static const unsigned offsets[]={0,5,8,12,16};
     for (unsigned i=0;i<5;i++)
-        a->weekly.clue[i]=a->quests.pack[(week*7+offsets[i])%DEX_PAGES].clue[i];
+        a->weekly.clue[i]=quests.pack[(week*7+offsets[i])%DEX_PAGES].clue[i];
 }
 
-static bool weekly(void) { return a->pack==a->quests.count; }
-static const pack_t *current_pack(void) { return weekly()?&a->weekly:&a->quests.pack[a->pack]; }
+static bool weekly(void) { return a->pack==quests.count; }
+static const pack_t *current_pack(void) { return weekly()?&a->weekly:&quests.pack[a->pack]; }
 static const clue_t *clue(unsigned i) { return &current_pack()->clue[i]; }
 static bool caught(unsigned i)
 {
@@ -481,7 +459,9 @@ static bool art(const char *path, uint8_t *dest, unsigned side)
 
 static void load_pack(void)
 {
+    a->next_thumb=0;
     for (unsigned i=0; i<5; i++) {
+        a->cache.thumbs[i][0]=0;
         unsigned id = clue(i)->id;
         char path[]="CARDS/C000.YCA";
         path[7] = '0'+id/100;
@@ -495,7 +475,7 @@ static void load_frame(void)
 {
     char path[]="CARDS/F0.NVF";
     path[7] += a->st.photo_frame;
-    a->frame_ready = a->st.photo_frame && read_file(path,a->frame,sizeof a->frame)==sizeof a->frame;
+    a->frame_ready = a->st.photo_frame && read_file(path,a->cache.frame,sizeof a->cache.frame)==sizeof a->cache.frame;
     if (a->st.photo_frame && !a->frame_ready) toast("FRAME ERROR");
 }
 
@@ -505,6 +485,7 @@ static bool jpeg_ok(const char *path, unsigned w, unsigned h)
     if (fd<0) return false;
     uint8_t *buf = a->scratch;
     unsigned size = io->f_size(fd), n = size < 2048 ? size : 2048;
+    unsigned scan = 0;
     bool ok = false, dimensions = false;
     if (n >= 12 && io->f_read(fd,buf,n)==(int)n && buf[0]==255 && buf[1]==216) {
         for (unsigned p=2; p+9<n && buf[p]==255;) {
@@ -516,24 +497,30 @@ static bool jpeg_ok(const char *path, unsigned w, unsigned h)
                              buf[p+7]*256u+buf[p+8]==w;
             }
             if (buf[p+1]==218) {
-                ok = dimensions && length>=8 && size>p+length+4;
+                if (dimensions && length>=8) scan=p+length+2;
                 break;
             }
             p += 2+length;
         }
     }
-    /* The board pads files to sectors. Check backwards without buffering the JPEG. */
-    if (ok) {
-        ok=false;
+    if (scan && size>scan+2) {
+        /* XYX leaves arbitrary bytes after EOI in the final 512-byte sector. */
+        unsigned padding=(size%512==0)?511:0;
         unsigned limit=size>32768?size-32768:0;
+        if (limit<=scan) limit=scan+1;
         while (size>limit) {
             n=size-limit;
             if (n>sizeof a->scratch) n=sizeof a->scratch;
             if (io->f_seek(fd,size-n,0)<0 || io->f_read(fd,buf,n)!=(int)n) break;
             size-=n;
+            for (unsigned i=0;i<=padding && i+2<=n;i++) {
+                if (buf[n-i-2]==255 && buf[n-i-1]==217) { ok=true; break; }
+            }
+            if (ok) break;
+            padding=0;
             while (n && (buf[n-1]==0 || buf[n-1]==255)) n--;
             if (!n) continue;
-            if (n==1 && size && buf[0]==217) {
+            if (n==1 && size>limit && buf[0]==217) {
                 ok=io->f_seek(fd,size-1,0)>=0 && io->f_read(fd,buf,1)==1 && buf[0]==255;
             } else ok=n>=2 && buf[n-2]==255 && buf[n-1]==217;
             break;
@@ -553,10 +540,10 @@ static bool media_path(const char *p, bool movie)
 
 static uint8_t *photo_ref(void) { return a->st.photo_ref[clue(a->target)->id-1]; }
 
-static void review_path(void)
+static void review_path(unsigned index)
 {
     memcpy(a->path,"PHOTO/PHO00000.JPG",19);
-    const uint8_t *ref=photo_ref();
+    const uint8_t *ref=a->st.photo_ref[clue(index)->id-1];
     unsigned n=ref[0]+256u*ref[1]+65536u*ref[2];
     if (!n || n>100000) a->path[0]=0;
     else {
@@ -728,21 +715,19 @@ static void caption(int x,int top,const char *text,yuv_t color)
         nv21_draw_char(y,uv,x-step*n/2+j*step,top,text[j],color,2);
 }
 
-static void grid(bool dex)
+static void grid(void)
 {
-    header(dex?(a->browsing?"CHOOSE":"FIELD DEX"):(a->st.owner_name[0]?a->st.owner_name:"FIELD CAM"));
-    if (dex) {
-        box(162,0,158,32,COL_DARK);
-        center(240,10,current_pack()->name,COL_GOLD);
-    }
+    header(a->browsing?"CHOOSE":"FIELD DEX");
+    box(162,0,158,32,COL_DARK);
+    center(240,10,current_pack()->name,COL_GOLD);
     int found=0;
     for (unsigned i=0;i<6;i++) {
         int x=12+(i%3)*102, top=44+(i/3)*98;
-        bool selected = (dex?a->focus:a->home)==i;
-        bool done = dex && i<5 && caught(i);
+        bool selected = a->focus==i;
+        bool done = i<5 && caught(i);
         if (selected && !a->browsing) rim(x-5,top-5,102,98,COL_GOLD);
         box(x,top,92,88,COL_SURFACE);
-        if (dex && i==5) {
+        if (i==5) {
             if (a->browsing) {
                 rim(x,top,92,88,COL_GOLD);
                 for (int j=-4;j<=4;j++) {
@@ -757,34 +742,27 @@ static void grid(bool dex)
             center(x+46,top+8,weekly()?"ALL 120":"PACKS",COL_GOLD);
             number(x+28,top+34,found,COL_GOLD);
             label(x+40,top+34,"/5",COL_TEXT);
-            unsigned total=0, pages=a->quests.version==2?DEX_PAGES:a->quests.count;
+            unsigned total=0, pages=DEX_PAGES;
             for (unsigned j=0;j<pages;j++) for (int k=0;k<5;k++)
-                total+=fc_state_is_dex_caught(&a->st,a->quests.pack[j].clue[k].id);
+                total+=fc_state_is_dex_caught(&a->st,quests.pack[j].clue[k].id);
             number(x+(total>=100?4:total>=10?16:28),top+62,total,COL_TEXT);
             label(x+40,top+62,"/",COL_MUTED);
             number(x+52,top+62,pages*5,COL_TEXT);
             continue;
         }
-        const char *word=dex?clue(i)->word:labels[i];
-        if (dex && has_art(i)) picture(i,x+14,top+4,false,!done);
-        if (!dex) {
-            char path[20]="CARDS/";
-            unsigned len=strlen(icons[i]);
-            memcpy(path+6,icons[i],len);
-            memcpy(path+6+len,".YCA",5);
-            if (art(path,a->icon,64)) nv21_blit_yca(y,uv,x+14,top+4,a->icon,TILE);
-        }
-        caption(x+46,top+(dex && !has_art(i)?36:70),word,selected?COL_GOLD:COL_TEXT);
+        const char *word=clue(i)->word;
+        bool photo=done && a->cache.thumbs[i][0];
+        if (photo) {
+            nv21_blit_yca(y,uv,x+14,top+8,a->cache.thumbs[i],THUMB);
+            if (has_art(i)) picture(i,x+4,top+40,true,false);
+        } else if (has_art(i)) picture(i,x+14,top+4,false,!done);
+        caption(x+46,top+(!has_art(i) && !photo?36:70),word,selected?COL_GOLD:COL_TEXT);
         if (done) {
             found++;
             rim(x,top,92,88,COL_GOLD);
             box(x+68,top+2,22,22,COL_DARK);
             badge(x+78,top+14,false,true);
         }
-    }
-    if (a->gate.progress_pct) {
-        box(80,212,160,14,COL_DARK);
-        box(82,214,a->gate.progress_pct*156/100,10,COL_GOLD);
     }
 }
 
@@ -822,11 +800,11 @@ static void border(void)
 {
     if (!a->frame_ready) return;
     for (int j=0;j<120;j++) for (int i=0;i<160;i++) {
-        uint8_t value=a->frame[j*160+i];
+        uint8_t value=a->cache.frame[j*160+i];
         if (!value) continue;
         int p=j*640+2*i, q=19200+(j/2)*160+(i&~1);
         y[p]=y[p+1]=y[p+320]=y[p+321]=value;
-        uv[j*320+2*i]=a->frame[q]; uv[j*320+2*i+1]=a->frame[q+1];
+        uv[j*320+2*i]=a->cache.frame[q]; uv[j*320+2*i+1]=a->cache.frame[q+1];
     }
 }
 
@@ -922,7 +900,6 @@ static void paint(void)
 
 static bool film(void) { return a->st.camera_mode==FC_MODE_FILM_ROLL; }
 static bool live(unsigned screen) { return screen==VIDEO || screen==SHOOT || screen==LAB; }
-static bool arcade_allowed(void) { return fc_gatekeeper_can_open_games(&a->st,a->unlocked); }
 
 static void row(unsigned index,unsigned selected,const char *name,const char *value)
 {
@@ -937,9 +914,8 @@ static void settings(void)
 {
     static const char *const sounds[]={"SOFT","SILENT","WOOD"};
     static const char *const games[]={"PARENT","OFF","OPEN"};
-    header("SETTINGS");
+    header("PARENTS");
     if (!a->unlocked) {
-        if (arcade_allowed()) footer("RIGHT  ARCADE");
         rim(138,64,44,42,COL_GOLD);
         box(128,88,64,44,COL_GOLD);
         box(156,100,10,20,COL_DARK);
@@ -957,7 +933,6 @@ static void settings(void)
         row(2,a->row,"SOUND",sounds[a->st.sound_profile]);
         row(3,a->row,"GAMES",games[a->st.game_policy]);
         row(4,a->row,"SHOOT",film()?"FILM ROLL":"NORMAL");
-        row(5,a->row,"ARCADE",arcade_allowed()?"PLAY":"LOCKED");
         footer("OK SELECT   BACK SAVE");
     }
 }
@@ -969,8 +944,7 @@ static void tools(void)
     row(1,a->tool,"FRAME",frames[a->st.photo_frame]);
     row(2,a->tool,"SELFIE",a->selfie?"3 SEC":"OFF");
     row(3,a->tool,"MOTION",a->stop?"ON":"OFF");
-    row(4,a->tool,"FIELD DEX","FIND");
-    row(5,a->tool,"COLOUR LAB",lab_names[a->lab]);
+    row(4,a->tool,"PARENTS","");
     footer(a->tool<2?"PREVIEW ONLY":"OK SELECT   BACK SHOOT");
 }
 
@@ -983,6 +957,33 @@ static void media(unsigned index)
     if (media_path(p,a->media_type!=4)) memcpy(a->path,p,19);
 }
 
+static bool decode_photo(int fd)
+{
+    io->dcache_wb(y,XYX_FB_TOTAL_SIZE);
+    bool ok=xyx_decode(fd,y);
+    io->dcache_inval(y,XYX_FB_TOTAL_SIZE);
+    return ok;
+}
+
+/* Fill one trophy per idle tick using the back buffer, never the live preview. */
+static void thumbnail(unsigned index)
+{
+    review_path(index);
+    if (!a->path[0]) return;
+    int fd=io->f_open(a->path,1);
+    if (fd<0) return;
+    bool ok=decode_photo(fd);
+    io->f_close(fd);
+    if (!ok) return;
+    uint8_t *out=a->cache.thumbs[index];
+    static const uint8_t header_bytes[8]={'F','C','Y','C',64,0,48,0};
+    memcpy(out,header_bytes,8);
+    for (int j=0;j<48;j++) for (int i=0;i<64;i++) {
+        out[8+j*64+i]=y[(j*5+2)*320+i*5+2];
+        if (j<24) out[8+3072+j*64+i]=uv[(j*5+2)*320+(i/2)*10+4+(i&1)];
+    }
+}
+
 static void album(void)
 {
     bool review=a->screen==REVIEW;
@@ -990,11 +991,7 @@ static void album(void)
     int fd=a->path[0]?io->f_open(a->path,1):-1;
     a->media_ok=fd>=0;
     if (fd>=0) {
-        if (photo) {
-            io->dcache_wb(y,XYX_FB_TOTAL_SIZE);
-            a->media_ok=xyx_decode(fd,y);
-            io->dcache_inval(y,XYX_FB_TOTAL_SIZE);
-        }
+        if (photo) a->media_ok=decode_photo(fd);
         io->f_close(fd);
     }
     if (!a->media_ok) {
@@ -1012,63 +1009,24 @@ static void album(void)
     else if (a->media_ok) footer(photo?"OK FAVOURITE   L/R MOVE":"OK PLAY   UP FAVOURITE");
 }
 
-static const char *track_name(void) { return a->names+a->track*TRACK_BYTES; }
-
-static void player(void)
-{
-    if (a->dimmed) { box(0,0,320,240,COL_DARK); return; }
-    header("MUSIC");
-    if (a->tracks<=0) {
-        center(160,110,a->tracks<0?"PLAYER ERROR":"NO TRACKS",COL_CREAM);
-        footer("MP3/");
-        return;
-    }
-    int state=a->song_fd<0?IDLE:xyx_song_state();
-    box(118,48,84,82,COL_SURFACE);
-    if (state==PLAYING) { box(142,68,12,42,COL_GOLD); box(166,68,12,42,COL_GOLD); }
-    else for (int i=0;i<16;i++) box(146+i*2,62+i*3/2,2,50-i*3,COL_GOLD);
-    for (int i=0;i<6;i++) {
-        box(36+2*i,86-2*i,4,4,COL_MUTED); box(36+2*i,86+2*i,4,4,COL_MUTED);
-        box(280-2*i,86-2*i,4,4,COL_MUTED); box(280-2*i,86+2*i,4,4,COL_MUTED);
-    }
-    char name[25];
-    unsigned n=0;
-    while (n<24 && track_name()[n]) {
-        char ch=track_name()[n];
-        name[n++]=ch=='_'?' ':ch;
-    }
-    name[n]=0;
-    center(160,142,name,COL_CREAM);
-    number(24,178,a->track+1,COL_GOLD);
-    label(62,178,"/",COL_MUTED);
-    number(80,178,a->tracks,COL_CREAM);
-    label(152,178,"VOL",COL_MUTED);
-    for (unsigned i=0;i<5;i++) box(200+i*20,178,16,14,a->volume>i?COL_GREEN:COL_BORDER);
-    footer(state==PLAYING?"OK PAUSE   L/R SKIP":"OK PLAY   L/R SKIP");
-}
-
 static void draw(void)
 {
-    if (a->movie || live(a->screen) || !a->drawing) return;
+    if (a->movie || live(a->screen)) return;
+    if (!a->drawing) {
+        if (a->screen!=DEX || a->browsing || a->hw.sd!=4) return;
+        while (a->next_thumb<5 && !caught(a->next_thumb)) a->next_thumb++;
+        if (a->next_thumb==5) return;
+    }
     y=io->get_fb(0);
     if (!y) return;
     uv=y+XYX_FB_Y_SIZE;
+    if (!a->drawing) thumbnail(a->next_thumb++);
     box(0,0,320,240,COL_BG);
     switch (a->screen) {
-    case HOME: grid(false); break;
-    case DEX: grid(true); break;
+    case DEX: grid(); break;
     case TOOLS: tools(); break;
     case SETTINGS: settings(); break;
-    case ARCADE:
-        header("ARCADE");
-        for (unsigned i=0;i<4;i++) {
-            char name[]="GAME 1";
-            name[5]+=i;
-            row(i,a->arcade,name,"PLAY");
-        }
-        break;
     case ALBUM: case REVIEW: album(); break;
-    case MUSIC: player(); break;
     }
     notification();
     io->dcache_wb(y,XYX_FB_TOTAL_SIZE);
@@ -1076,42 +1034,9 @@ static void draw(void)
     a->drawing=false;
 }
 
-static void song_stop(void)
-{
-    if (a->song_fd<0) return;
-    xyx_song_stop();
-    io->f_close(a->song_fd);
-    a->song_fd=-1;
-}
-
-static void song_start(void)
-{
-    song_stop();
-    char path[134]="MP3/";
-    const char *name=track_name();
-    unsigned len=strlen(name);
-    if (len<5 || len>127 || memchr(name,'/',len) || memchr(name,'\\',len) || memchr(name,':',len)) {
-        toast("TRACK ERROR");
-        return;
-    }
-    memcpy(path+4,name,len+1);
-    a->song_fd=io->f_open(path,1);
-    if (a->song_fd<0 || !xyx_song(a->song_fd,a->volume)) {
-        song_stop();
-        toast("TRACK ERROR");
-    }
-    a->drawing=true;
-}
-
 static void leave(void)
 {
     if (a->movie) { xyx_movie_stop(); a->movie=false; }
-    if (a->screen==MUSIC && a->names) {
-        song_stop();
-        if (a->tracks>=0) xyx_music_exit();
-        io->free_mem(a->names);
-        a->names=NULL;
-    }
     if (a->recording) { xyx_finish(); a->recording=false; }
     if (live(a->screen)) xyx_preview(false);
     if (a->dirty && !save()) toast("SD ERROR");
@@ -1123,25 +1048,20 @@ static void enter(unsigned screen)
 {
     a->toast=NULL;
     leave();
-    if (screen==ARCADE && !arcade_allowed()) screen=HOME;
-    if ((screen==ALBUM || screen==REVIEW) && film() && a->st.film_roll_count<a->st.film_roll_limit) {
-        screen=HOME; toast("ROLL LOCKED");
-    }
-    if (screen==DEX && !read_packs()) {
-        screen=HOME; toast("PACK ERROR");
+    if (screen==ALBUM && film() && a->st.film_roll_count<a->st.film_roll_limit) {
+        screen=SHOOT; toast("ROLL LOCKED");
     }
     a->screen=screen;
-    a->hold=false;
-    if (screen<=MUSIC) a->home=screen;
     if (screen!=SHOOT && screen!=REVIEW && screen!=DEX) a->hunt=false;
     if (screen!=SHOOT && screen!=TOOLS) a->selfie=a->stop=false;
     a->drawing=true;
     a->wait_release=true;
+    a->unlock_step=0;
     fc_gatekeeper_init(&a->gate);
-    if (screen!=SETTINGS && screen!=ARCADE) a->unlocked=false;
+    a->unlocked=false;
 
     if (live(screen)) {
-        if (screen==SHOOT) load_frame();
+        if (screen==SHOOT && !a->hunt) load_frame();
         if (screen==LAB) {
             art("CARDS/MONSTER.YCA",a->monster,80);
             memset(a->poster,128,sizeof a->poster);
@@ -1154,29 +1074,18 @@ static void enter(unsigned screen)
         a->last_frame=a->now;
     } else if (screen==DEX) {
         unsigned week=current_week();
-        if (!a->hunt || a->pack>a->quests.count || (weekly() && !week))
-            a->pack=week?a->quests.count:a->st.active_pack_idx%a->quests.count;
+        if (!a->hunt || a->pack>quests.count || (weekly() && !week))
+            a->pack=week?quests.count:a->st.active_pack_idx%quests.count;
         a->focus=a->target=a->hunt?a->st.active_target_idx:0;
         a->browsing=false;
         make_week(week);
         load_pack();
     } else if (screen==REVIEW || screen==ALBUM) {
         favorites();
-        if (screen==REVIEW) review_path();
+        if (screen==REVIEW) review_path(a->target);
         else {
             a->count=xyx_count();
             media(a->count>0?a->count:0);
-        }
-    } else if (screen==MUSIC) {
-        a->names=io->malloc_aligned(512*TRACK_BYTES,64);
-        a->tracks=-1;
-        a->track=0;
-        a->dimmed=false;
-        a->dimmer=(fc_music_dimmer_t){0};
-        if (a->names) {
-            memset(a->names,0,512*TRACK_BYTES);
-            a->tracks=xyx_tracks(a->names);
-            if (a->tracks>512) { xyx_music_exit(); a->tracks=-1; }
         }
     }
 }
@@ -1260,7 +1169,9 @@ static void finder(void)
     xyx_frame_t *f=xyx_acquire();
     if (!f) {
         if (a->now-a->last_frame>2000 && !a->recording) {
-            enter(HOME); toast("CAMERA ERROR");
+            if (a->hunt) { enter(DEX); toast("CAMERA ERROR"); }
+            else if (a->screen==a->entry) a->quit=true;
+            else { enter(a->entry); toast("CAMERA ERROR"); }
         }
         return;
     }
@@ -1294,7 +1205,7 @@ static void finder(void)
                 for (int j=0;j<240;j++) for (int i=0;i<320;i++)
                     y[j*320+i]=(3*y[j*320+i]+a->ghost[(j/4)*80+i/4])/4;
         }
-        if (a->screen==SHOOT) { apply_live_style(y,uv,a->st.creative_look); border(); }
+        if (a->screen==SHOOT && !a->hunt) { apply_live_style(y,uv,a->st.creative_look); border(); }
         if (a->hunt) hunt_hud();
         else camera_hud();
         if (a->timer.seconds_left) {
@@ -1347,13 +1258,32 @@ static void edit_owner(unsigned key)
     }
 }
 
+/* A locked game leads here. Opening it returns to the native carousel with the games open. */
+static void unlock(void)
+{
+    if (a->entry==SETTINGS && a->st.game_policy!=FC_GAMES_LOCKED_OFF) {
+        *io->classics_open=1;
+        a->quit=true;
+        return;
+    }
+    enter(SETTINGS);
+    a->unlocked=true;
+    a->row=a->entry==SETTINGS?3:0;
+}
+
 static void settings_input(unsigned key)
 {
     if (!a->unlocked) {
-        if (key==XYX_EV_RIGHT && arcade_allowed()) enter(ARCADE);
+        /* Some boards deliver OK events without a usable shutter level. */
+        static const uint8_t sequence[]={XYX_EV_UP,XYX_EV_DOWN,XYX_EV_LEFT,XYX_EV_UP,XYX_EV_OK};
+        if (a->now-a->unlock_start>=4000 || key!=sequence[a->unlock_step]) a->unlock_step=0;
+        if (key==sequence[a->unlock_step]) {
+            if (!a->unlock_step) a->unlock_start=a->now;
+            if (++a->unlock_step==sizeof sequence) unlock();
+        }
         return;
     }
-    if (key==XYX_EV_UP || key==XYX_EV_DOWN) { a->row=cycle(a->row,6,key==XYX_EV_UP); return; }
+    if (key==XYX_EV_UP || key==XYX_EV_DOWN) { a->row=cycle(a->row,5,key==XYX_EV_UP); return; }
     switch (a->row) {
     case 0:
         memset(a->owner,' ',12);
@@ -1368,17 +1298,13 @@ static void settings_input(unsigned key)
         a->st.camera_mode=film()?FC_MODE_POINT_AND_SHOOT:FC_MODE_FILM_ROLL;
         if (film()) fc_state_reset_film_roll(&a->st);
         break;
-    case 5:
-        if (arcade_allowed()) enter(ARCADE);
-        else toast("GAMES OFF");
-        return;
     }
     a->dirty=true;
 }
 
 static void tools_input(unsigned key)
 {
-    if (key==XYX_EV_UP || key==XYX_EV_DOWN) { a->tool=cycle(a->tool,6,key==XYX_EV_UP); return; }
+    if (key==XYX_EV_UP || key==XYX_EV_DOWN) { a->tool=cycle(a->tool,5,key==XYX_EV_UP); return; }
     bool prev=key==XYX_EV_LEFT;
     switch (a->tool) {
     case 0: a->st.creative_look=cycle(a->st.creative_look,FC_LOOK_COUNT,prev); a->dirty=true; break;
@@ -1391,10 +1317,8 @@ static void tools_input(unsigned key)
         a->stop=!a->stop; a->selfie=false;
         a->motion=(fc_stopmotion_t){0,true};
         break;
-    case 4: case 5:
-        a->stop=a->selfie=false;
-        if (a->tool==5 && key!=XYX_EV_OK) { a->lab=cycle(a->lab,3,prev); return; }
-        enter(a->tool==4?DEX:LAB);
+    case 4:
+        if (key==XYX_EV_OK) enter(SETTINGS);
         return;
     }
     if (key==XYX_EV_OK) enter(SHOOT);
@@ -1402,17 +1326,15 @@ static void tools_input(unsigned key)
 
 static void select_grid(unsigned key)
 {
-    bool dex=a->screen==DEX;
-    unsigned *pos=dex?&a->focus:&a->home;
+    unsigned *pos=&a->focus;
     if (key==XYX_EV_LEFT || key==XYX_EV_RIGHT)
         *pos=*pos/3*3+cycle(*pos%3,3,key==XYX_EV_LEFT);
     else if (key==XYX_EV_UP || key==XYX_EV_DOWN) *pos=(*pos+3)%6;
     else if (key==XYX_EV_OK) {
-        if (!dex) enter(*pos);
-        else if (*pos==5) {
+        if (*pos==5) {
             a->browsing=true;
             a->before_browse=a->pack;
-            if (weekly()) a->pack=a->st.active_pack_idx%a->quests.count;
+            if (weekly()) a->pack=a->st.active_pack_idx%quests.count;
             load_pack();
         } else {
             a->target=*pos;
@@ -1441,7 +1363,7 @@ static void input(unsigned key)
                 if (!weekly()) a->st.active_pack_idx=a->pack;
             }
         } else {
-            unsigned count=a->quests.count+(a->week!=0);
+            unsigned count=quests.count+(a->week!=0);
             unsigned jump=(up || down)?6%count:1;
             a->pack=(a->pack+((up || left)?count-jump:jump))%count;
         }
@@ -1456,20 +1378,19 @@ static void input(unsigned key)
     if (key==XYX_EV_BACK) {
         if (a->pending || a->timer.seconds_left) { a->pending=false; a->timer=(fc_selfie_timer_t){0}; return; }
         if (a->recording) { end_clip(); return; }
-        if (a->screen==HOME) { a->quit=true; return; }
         if (a->screen==DEX && a->week && !weekly()) {
-            a->pack=a->quests.count;
+            a->pack=quests.count;
             a->focus=0;
             load_pack();
-        } else if (a->screen==TOOLS) enter(SHOOT);
+        } else if (a->screen==a->entry) { a->quit=true; return; }
+        else if (a->screen==SETTINGS) enter(TOOLS);
         else if (a->screen==REVIEW || (a->screen==SHOOT && a->hunt)) enter(DEX);
-        else if (a->screen==LAB) enter(TOOLS);
-        else enter(HOME);
+        else enter(a->entry);
         return;
     }
     if (a->pending || a->timer.seconds_left) return;
     switch (a->screen) {
-    case HOME: case DEX: select_grid(key); break;
+    case DEX: select_grid(key); break;
     case VIDEO:
         if (ok && a->recording) end_clip();
         else if (ok) {
@@ -1513,20 +1434,6 @@ static void input(unsigned key)
         else if (a->media_ok && (up || (ok && a->media_type==4))) toggle_heart();
         else if (ok && a->media_ok) play_movie();
         break;
-    case MUSIC:
-        if (a->tracks<=0) break;
-        if (ok) {
-            if (a->song_fd<0) song_start();
-            else xyx_song_toggle();
-        } else if (left || right) {
-            a->track=cycle(a->track,a->tracks,left);
-            song_start();
-        } else {
-            if (up && a->volume<5) a->volume++;
-            if (down && a->volume) a->volume--;
-            if (a->song_fd>=0) xyx_volume(a->volume);
-        }
-        break;
     case SETTINGS: settings_input(key); break;
     case LAB:
         if (ok) shutter();
@@ -1540,10 +1447,6 @@ static void input(unsigned key)
             lab_target();
         }
         break;
-    case ARCADE:
-        if (ok && arcade_allowed()) { io->stock_games[a->arcade](); a->quit=true; }
-        else if (up || down) a->arcade=cycle(a->arcade,4,up);
-        break;
     }
 }
 
@@ -1553,7 +1456,7 @@ static void step(unsigned key,uint32_t now)
     bool pressed=key>=XYX_EV_OK && key<=XYX_EV_POWER_OFF;
     if (a->peek && now-a->peek_at>=2000) a->peek=false;
     if (a->toast && now-a->toast_at>=1500) { a->toast=NULL; a->drawing=true; }
-    if (pressed || now-a->last_poll>=((a->screen==SETTINGS || a->screen==HOME)?50u:500u)) {
+    if (pressed || now-a->last_poll>=(a->screen==SETTINGS?50u:500u)) {
         a->last_poll=now;
         xyx_status_t st=xyx_status();
         if (st.sd!=a->hw.sd || st.battery!=a->hw.battery || st.usb!=a->hw.usb)
@@ -1571,26 +1474,22 @@ static void step(unsigned key,uint32_t now)
             }
         }
         if (!st.shutter) a->wait_release=false;
-        if ((a->screen==SETTINGS || a->screen==HOME) && !a->unlocked) {
+        if (!st.shutter || (pressed && key!=XYX_EV_OK)) a->ok_down=false;
+        if (key==XYX_EV_OK) {
+            if (a->ok_down && now-a->last_ok<400) key=0;
+            a->ok_down=st.shutter;
+            a->last_ok=now;
+        }
+        if (a->screen==SETTINGS && !a->unlocked) {
             unsigned before=a->gate.progress_pct;
             bool held=st.shutter && !a->wait_release;
             if (fc_gatekeeper_update(&a->gate,held?FC_KEY_SHUTTER:0,true,now)) {
-                enter(SETTINGS);
-                a->unlocked=true;
+                unlock();
                 key=0;
             }
             if (before!=a->gate.progress_pct) a->drawing=true;
         }
     }
-    if (a->screen==HOME && key==XYX_EV_OK && a->hw.shutter) {
-        a->hold=true;
-        key=0;
-    }
-    if (a->hold && !a->hw.shutter) {
-        if (a->screen==HOME && !pressed) key=XYX_EV_OK;
-        a->hold=false;
-    }
-    if (a->screen==MUSIC && a->dimmed && pressed && key!=XYX_EV_POWER_OFF) key=0;
     if (key) input(key);
     if (a->quit) return;
     if (a->recording && (!xyx_recording() || a->hw.sd!=4 || now-a->started>=600000)) end_clip();
@@ -1599,17 +1498,6 @@ static void step(unsigned key,uint32_t now)
         a->movie=false;
         a->drawing=true;
     }
-    if (a->screen==MUSIC) {
-        if (a->song_fd>=0 && (xyx_song_state()==IDLE ||
-            (xyx_song_state()==PLAYING && !xyx_song_pump()))) {
-            song_stop();
-            if (++a->track<a->tracks) song_start();
-            else a->track=0;
-            a->drawing=true;
-        }
-        bool dim=fc_music_dimmer_update(&a->dimmer,a->song_fd>=0 && xyx_song_state()==PLAYING,pressed,now);
-        if (dim!=a->dimmed) { a->drawing=true; a->dimmed=dim; }
-    }
     if (fc_selfie_timer_update(&a->timer,a->selfie,false,now)) {
         fc_sharp_gate_begin(&a->sharp,now,5,60,160,0);
         a->pending=true;
@@ -1617,25 +1505,28 @@ static void step(unsigned key,uint32_t now)
     if (live(a->screen)) finder();
     else draw();
     if (fc_sleep_timer_update(&a->sleep,pressed,a->recording || a->movie,
-        a->song_fd>=0 && xyx_song_state()==PLAYING,now)==FC_SLEEPING) a->quit=true;
+        false,now)==FC_SLEEPING) a->quit=true;
 }
 
 void fc_app_main(const fc_xyx_svc_t *svc)
 {
-    if (!svc || svc->magic!=FC_XYX_SVC_MAGIC || !svc->version || svc->version>FC_XYX_SVC_VER) return;
+    if (!svc || svc->magic!=FC_XYX_SVC_MAGIC || svc->version!=FC_XYX_SVC_VER) return;
+    static const uint8_t entries[TILE_CLASSICS]={DEX,LAB,SHOOT};
+    unsigned slot=xyx_game_slot();
     io=svc;
     a=io->malloc_aligned(sizeof *a,64);
     if (!a) return;
     memset(a,0,sizeof *a);
-    a->screen=HOME;
+    a->entry=slot<TILE_CLASSICS?entries[slot]:SETTINGS;
+    a->screen=SETTINGS; /* No live preview to stop yet. */
     a->hw=xyx_status();
     io->pause_cam();
     io->disp_en(1);
     load();
-    a->now=io->now_ms();
+    a->now=a->last_ok=io->now_ms();
+    a->ok_down=a->hw.shutter;
     fc_sleep_timer_init(&a->sleep,a->now);
-    a->home=svc->version>=3 && a->hw.menu<=MUSIC?a->hw.menu:SHOOT;
-    enter(svc->version>=3?a->home:HOME);
+    enter(a->entry);
     void *queue=io->msg_queue_ptr();
     bool power=false;
     while (!a->quit && queue) {
@@ -1644,7 +1535,7 @@ void fc_app_main(const fc_xyx_svc_t *svc)
         if (err) key=0;
         power=key==XYX_EV_POWER_OFF;
         step(key,io->now_ms());
-        if (!a->quit && !a->movie && !a->recording && a->song_fd<0) io->sleep_ms(1);
+        if (!a->quit && !a->movie && !a->recording) io->sleep_ms(1);
     }
     leave();
     power=power || a->sleep.state==FC_SLEEPING;
